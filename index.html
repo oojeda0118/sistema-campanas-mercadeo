@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Campañas Meta Ads · Mercadeo</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>📅</text></svg>">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@75..125,400..800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div class="app">
+  <aside class="rail">
+    <div class="brand">
+      <span class="brand-mark">Campañas</span>
+      <span class="brand-sub">Mercadeo · Meta Ads</span>
+    </div>
+    <nav class="nav" aria-label="Secciones">
+      <button data-view="dashboard" class="active">Dashboard</button>
+      <button data-view="campanas">Campañas</button>
+      <button data-view="eventos">Eventos</button>
+      <button data-view="respaldo">Respaldo</button>
+      <button data-view="catalogos">Catálogos</button>
+      <button data-view="info">Info</button>
+    </nav>
+    <div class="backup-status" id="backupStatus"></div>
+  </aside>
+  <main id="view" tabindex="-1"></main>
+</div>
+
+<div class="drawer-backdrop" id="drawerBackdrop" hidden></div>
+<aside class="drawer" id="drawer" hidden aria-modal="true" role="dialog"></aside>
+
+<dialog id="modal"></dialog>
+<dialog id="lightbox"></dialog>
+<div class="toasts" id="toasts" aria-live="polite"></div>
+
+<script src="vendor/jszip.min.js"></script>
+<script src="vendor/xlsx.full.min.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
