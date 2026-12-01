@@ -259,14 +259,46 @@ async function cargarTodo() {
   S.meta = Object.assign({ ultimoRespaldo: null, cambios: 0 }, await kvGet('meta', {}));
 }
 
+function fechaHoraLarga(iso) {
+  const d = new Date(iso);
+  const f = d.toLocaleDateString('es', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+  const h = d.toLocaleTimeString('es', { hour: 'numeric', minute: '2-digit' });
+  return { fecha: f[0].toUpperCase() + f.slice(1), hora: h };
+}
+function estadoRespaldo() {
+  const last = S.meta.ultimoRespaldo, cambios = S.meta.cambios || 0;
+  const dias = last ? Math.floor((Date.now() - new Date(last)) / 864e5) : null;
+  const rel = last ? (dias === 0 ? 'Hoy' : dias === 1 ? 'Ayer' : `Hace ${dias} días`) : '';
+  let cls, estado;
+  if (!cambios) { cls = 'ok'; estado = last ? 'Todo respaldado' : 'Sin datos por respaldar'; }
+  else if (!last || dias >= 7) { cls = 'alert'; estado = `${cambios} ${cambios === 1 ? 'cambio' : 'cambios'} sin respaldar`; }
+  else { cls = 'pending'; estado = `${cambios} ${cambios === 1 ? 'cambio' : 'cambios'} sin respaldar`; }
+  return { last, cambios, rel, cls, estado };
+}
 function renderBackupStatus() {
   const el = $('#backupStatus');
-  const last = S.meta.ultimoRespaldo;
-  const dias = last ? Math.floor((Date.now() - new Date(last)) / 864e5) : null;
-  const stale = (S.meta.cambios > 0) && (dias == null || dias >= 3);
-  el.classList.toggle('stale', stale);
-  const cuando = last ? (dias === 0 ? 'hoy' : dias === 1 ? 'ayer' : `hace ${dias} días`) : 'nunca';
-  el.innerHTML = `<strong>Último respaldo: ${cuando}</strong>${S.meta.cambios ? `${S.meta.cambios} ${S.meta.cambios === 1 ? 'cambio' : 'cambios'} sin respaldar` : 'Todo respaldado'}`;
+  const st = estadoRespaldo();
+  el.className = 'backup-status ' + st.cls;
+  let when = '<b>Último respaldo</b>Nunca se ha hecho un respaldo';
+  if (st.last) { const { fecha, hora } = fechaHoraLarga(st.last); when = `<b>Último respaldo</b>${fecha}<br>${hora} <span class="bs-rel">(${st.rel.toLowerCase()})</span>`; }
+  el.innerHTML = `<div class="bs-state">${st.estado}</div><div class="bs-when">${when}</div>${st.cambios ? '<button class="btn sm" data-act="respaldar-ya">Respaldar ahora</button>' : ''}`;
+  const nb = $('.nav button[data-view="respaldo"]');
+  nb.innerHTML = 'Respaldo' + (st.cambios ? `<span class="badge ${st.cls === 'alert' ? 'alert' : ''}" title="Cambios sin respaldar">${st.cambios}</span>` : '');
+}
+
+/* ---------------- Tema claro / oscuro ---------------- */
+function temaActual() {
+  return document.documentElement.dataset.theme || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+}
+function renderThemeToggle() {
+  const dark = temaActual() === 'dark';
+  $('#themeToggle').innerHTML = `<span class="ico" aria-hidden="true">${dark ? '☀' : '☾'}</span>${dark ? 'Usar tema claro' : 'Usar tema oscuro'}`;
+}
+function cambiarTema() {
+  const nuevo = temaActual() === 'dark' ? 'light' : 'dark';
+  document.documentElement.dataset.theme = nuevo;
+  try { localStorage.setItem('tema', nuevo); } catch { }
+  renderThemeToggle();
 }
 
 /* ============================================================
@@ -1195,7 +1227,8 @@ async function renderRespaldo() {
   <div class="grid-2">
     <section class="panel">
       <h2>Guardar respaldo</h2>
-      <p>${S.campanas.length} campañas, ${S.eventos.length} eventos y ${nImgs} fotos. Último respaldo: <b>${last ? new Date(last).toLocaleString('es') : 'nunca'}</b>${S.meta.cambios ? `, con ${S.meta.cambios} ${S.meta.cambios === 1 ? 'cambio' : 'cambios'} posteriores` : ''}.</p>
+      ${(() => { const st = estadoRespaldo(); const fh = last ? fechaHoraLarga(last) : null; return `<div class="last-backup backup-status ${st.cls}"><div class="bs-state">${st.estado}</div><div class="bs-when"><b>${fh ? `${fh.fecha}, ${fh.hora}` : 'Nunca se ha hecho un respaldo'}</b>${fh ? st.rel : ''}</div></div>`; })()}
+      <p>${S.campanas.length} campañas, ${S.eventos.length} eventos y ${nImgs} fotos guardados en este navegador.</p>
       ${soportaCarpeta() ? `
         <p class="small muted">${dirHandle ? `Carpeta elegida: <b>${esc(dirHandle.name)}</b>. Cada respaldo se guarda ahí con la fecha y hora en el nombre.` : 'Elige una carpeta de la laptop y los respaldos se guardarán ahí directamente, sin pasar por Descargas.'}</p>
         <div class="btn-row"><button class="btn primary" data-act="guardar-carpeta">${dirHandle ? 'Guardar respaldo en la carpeta' : 'Elegir carpeta y guardar'}</button>
@@ -1396,6 +1429,7 @@ document.addEventListener('click', async e => {
   if (!t) return;
   const d = t.dataset;
 
+  if (t.id === 'themeToggle') return cambiarTema();
   if (d.view) return go(d.view);
   if (t.matches('a[data-open-camp], button[data-open-camp]')) { e.preventDefault(); return verCampana(d.openCamp); }
   if (t.matches('a[data-open-ev], button[data-open-ev]')) { e.preventDefault(); return verEvento(d.openEv); }
@@ -1445,6 +1479,7 @@ document.addEventListener('click', async e => {
   const a = d.act;
   if (!a) return;
   if (a === 'guardar-carpeta') return guardarEnCarpeta();
+  if (a === 'respaldar-ya') return (soportaCarpeta() ? guardarEnCarpeta() : descargarRespaldo());
   if (a === 'elegir-carpeta') return elegirCarpeta();
   if (a === 'descargar') return descargarRespaldo();
   if (a === 'excel') return exportarExcel();
@@ -1539,6 +1574,8 @@ document.addEventListener('keydown', e => {
   try { await navigator.storage?.persist?.(); } catch { }
   await cargarTodo();
   try { dirHandle = await kvGet('dirHandle', null); } catch { dirHandle = null; }
+  renderThemeToggle();
+  matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', renderThemeToggle);
   renderBackupStatus();
   go('dashboard');
 })();

@@ -9,6 +9,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@75..125,400..800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="styles.css">
+<script>try { var t = localStorage.getItem("tema"); if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; } catch (e) {}</script>
 </head>
 <body>
 <div class="app">
@@ -25,7 +26,10 @@
       <button data-view="catalogos">Catálogos</button>
       <button data-view="info">Info</button>
     </nav>
-    <div class="backup-status" id="backupStatus"></div>
+    <div class="rail-foot">
+      <button class="theme-toggle" id="themeToggle" type="button"></button>
+      <div class="backup-status" id="backupStatus" aria-live="polite"></div>
+    </div>
   </aside>
   <main id="view" tabindex="-1"></main>
 </div>
