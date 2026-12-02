@@ -26,10 +26,10 @@ const GRUPOS = {
 
 const DEFAULT_CATALOGOS = {
   concesionarios: [
-    { nombre: 'Toyopuerto', abrev: 'TP', sufijo: '0095', color: '#2F6FB0' },
-    { nombre: 'Toyoandina', abrev: 'TA', sufijo: '0375', color: '#2E8B6A' },
-    { nombre: 'Panamericana', abrev: 'PA', sufijo: '0399', color: '#B5487A' },
-    { nombre: 'Datoca', abrev: 'DA', sufijo: '0638', color: '#7151B8' },
+    { nombre: 'Toyopuerto', abrev: 'TP', sufijo: '0095', color: '#5B8DEF' },
+    { nombre: 'Toyoandina', abrev: 'TA', sufijo: '0375', color: '#3DB489' },
+    { nombre: 'Panamericana', abrev: 'PA', sufijo: '0399', color: '#E2679A' },
+    { nombre: 'Datoca', abrev: 'DA', sufijo: '0638', color: '#8E6FE3' },
   ],
   departamentos: [
     { codigo: 'VEN', nombre: 'Vehículos nuevos' },
@@ -283,7 +283,8 @@ function renderBackupStatus() {
   if (st.last) { const { fecha, hora } = fechaHoraLarga(st.last); when = `<b>Último respaldo</b>${fecha}<br>${hora} <span class="bs-rel">(${st.rel.toLowerCase()})</span>`; }
   el.innerHTML = `<div class="bs-state">${st.estado}</div><div class="bs-when">${when}</div>${st.cambios ? '<button class="btn sm" data-act="respaldar-ya">Respaldar ahora</button>' : ''}`;
   const nb = $('.nav button[data-view="respaldo"]');
-  nb.innerHTML = 'Respaldo' + (st.cambios ? `<span class="badge ${st.cls === 'alert' ? 'alert' : ''}" title="Cambios sin respaldar">${st.cambios}</span>` : '');
+  nb.querySelector('.badge')?.remove();
+  if (st.cambios) nb.insertAdjacentHTML('beforeend', `<span class="badge ${st.cls === 'alert' ? 'alert' : ''}" title="Cambios sin respaldar">${st.cambios}</span>`);
 }
 
 /* ---------------- Tema claro / oscuro ---------------- */
@@ -291,11 +292,11 @@ function temaActual() {
   return document.documentElement.dataset.theme || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
 }
 function renderThemeToggle() {
-  const dark = temaActual() === 'dark';
-  $('#themeToggle').innerHTML = `<span class="ico" aria-hidden="true">${dark ? '☀' : '☾'}</span>${dark ? 'Usar tema claro' : 'Usar tema oscuro'}`;
+  const t = temaActual();
+  $$('[data-theme-set]').forEach(b => { b.classList.toggle('on', b.dataset.themeSet === t); b.setAttribute('aria-pressed', b.dataset.themeSet === t); });
+  $('#themeLabel').textContent = t === 'dark' ? 'Modo oscuro' : 'Modo claro';
 }
-function cambiarTema() {
-  const nuevo = temaActual() === 'dark' ? 'light' : 'dark';
+function cambiarTema(nuevo) {
   document.documentElement.dataset.theme = nuevo;
   try { localStorage.setItem('tema', nuevo); } catch { }
   renderThemeToggle();
@@ -352,32 +353,49 @@ function filtrosHtml(f, prefix) {
 }
 
 function barChart(labels, series, fmt = int) {
-  // series: [{values, color, name}]
-  const W = 640, H = 200, L = 8, R = 8, T = 22, B = 24;
+  // series: [{values, color}]
+  const W = 640, H = 210, L = 4, R = 4, T = 26, B = 24;
   const n = labels.length, gw = (W - L - R) / n;
   const max = Math.max(1, ...series.flatMap(s => s.values));
-  const bw = Math.min(26, (gw - 8) / series.length);
+  const gap = 4;
+  const bw = Math.min(30, (gw - 10 - gap * (series.length - 1)) / series.length);
+  const ch = H - T - B;
   let out = `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img">`;
-  out += `<line x1="${L}" x2="${W - R}" y1="${H - B}" y2="${H - B}" style="stroke:var(--line-strong)"/>`;
   labels.forEach((lab, i) => {
     const cx = L + gw * i + gw / 2;
+    const totalW = bw * series.length + gap * (series.length - 1);
     series.forEach((s, j) => {
       const v = s.values[i] || 0;
-      const h = (H - T - B) * v / max;
-      const x = cx - (bw * series.length) / 2 + j * bw;
-      out += `<rect x="${x.toFixed(1)}" y="${(H - B - h).toFixed(1)}" width="${(bw - 2).toFixed(1)}" height="${h.toFixed(1)}" rx="2" style="fill:${s.color}"><title>${esc(lab)}: ${esc(fmt(v))}</title></rect>`;
-      if (v > 0 && series.length === 1) out += `<text class="bar-v" x="${cx}" y="${(H - B - h - 5).toFixed(1)}" text-anchor="middle">${esc(fmt(v))}</text>`;
+      const h = v > 0 ? Math.max(bw, ch * v / max) : 0;
+      const x = cx - totalW / 2 + j * (bw + gap);
+      const r = Math.min(9, bw / 2);
+      out += `<rect x="${x.toFixed(1)}" y="${T}" width="${bw.toFixed(1)}" height="${ch}" rx="${r}" style="fill:var(--track)"/>`;
+      if (h) out += `<rect x="${x.toFixed(1)}" y="${(T + ch - h).toFixed(1)}" width="${bw.toFixed(1)}" height="${h.toFixed(1)}" rx="${r}" style="fill:${s.color}"><title>${esc(lab)}: ${esc(fmt(v))}</title></rect>`;
+      if (v > 0 && series.length === 1) out += `<text class="bar-v" x="${cx}" y="${(T - 8).toFixed(1)}" text-anchor="middle">${esc(fmt(v))}</text>`;
     });
-    out += `<text x="${cx}" y="${H - 7}" text-anchor="middle">${esc(lab)}</text>`;
+    out += `<text x="${cx}" y="${H - 6}" text-anchor="middle">${esc(lab)}</text>`;
   });
   return out + '</svg>';
 }
 
+const ICO = {
+  camp: '<svg viewBox="0 0 24 24"><path d="M4 10v4a1 1 0 0 0 1 1h2l5 4V5L7 9H5a1 1 0 0 0-1 1z"/><path d="M16 8.5a5 5 0 0 1 0 7"/></svg>',
+  usd: '<svg viewBox="0 0 24 24"><path d="M12 3.5v17M16 7.5c-.6-1.3-2-2-4-2-2.4 0-4 1.2-4 3s1.6 2.6 4 3.2 4 1.4 4 3.3-1.7 3-4 3c-2.1 0-3.6-.8-4.2-2.2"/></svg>',
+  wallet: '<svg viewBox="0 0 24 24"><path d="M4 7.5A2.5 2.5 0 0 1 6.5 5H17v3"/><rect x="4" y="8" width="16" height="11" rx="3"/><circle cx="16" cy="13.5" r="1"/></svg>',
+  chat: '<svg viewBox="0 0 24 24"><path d="M5 18.5V7a2.5 2.5 0 0 1 2.5-2.5h9A2.5 2.5 0 0 1 19 7v6a2.5 2.5 0 0 1-2.5 2.5H8.5z"/><path d="M9 9.5h6M9 12.5h4"/></svg>',
+  tag: '<svg viewBox="0 0 24 24"><path d="M4 11.5V5a1 1 0 0 1 1-1h6.5L20 12.5 12.5 20z"/><circle cx="8.5" cy="8.5" r="1.3"/></svg>',
+};
+function meter(v, total) {
+  if (!total) return '<div class="kpi-sub">Sin presupuesto cargado</div>';
+  const p = v / total, on = Math.min(10, Math.round(p * 10));
+  return `<div class="meter" style="margin-top:12px" title="${Math.round(p * 100)}% del presupuesto">${Array.from({ length: 10 }, (_, i) => `<i class="${i < on ? (p > 1 ? 'over' : 'on') : ''}"></i>`).join('')}</div>`;
+}
 function renderDashboard() {
   const f = S.f;
   const sel = filtrar(f);
   const anual = filtrar(f, true);
   const inv = sum(sel, c => c.importe_gastado_usd), conv = sum(sel, c => c.conversaciones_obtenidas);
+  const pres = sum(sel, c => c.presupuesto_campana_usd);
   const meses = MESES.map((m, i) => {
     const cs = anual.filter(c => mesDe(c) === i + 1);
     const inv = sum(cs, c => c.importe_gastado_usd), conv = sum(cs, c => c.conversaciones_obtenidas);
@@ -409,16 +427,21 @@ function renderDashboard() {
 
   $('#view').innerHTML = `
   <div class="page-head">
-    <div><h1>Dashboard de campañas Meta Ads</h1>
-    <p class="lead">Cambia los filtros amarillos para consultar otro año, mes, concesionario o departamento.</p></div>
+    <div><h1>Dashboard de <b>campañas</b></h1>
+    <p class="lead">Meta Ads · Usa los filtros para consultar otro año, mes, concesionario o departamento.</p></div>
     ${filtrosHtml(f, '')}
   </div>
   <div class="kpis">
-    <div class="kpi"><div class="kpi-v">${int(sel.length)}</div><div class="kpi-l">Campañas</div></div>
-    <div class="kpi"><div class="kpi-v">${usd(inv)}</div><div class="kpi-l">Inversión USD</div></div>
-    <div class="kpi"><div class="kpi-v">${usd(sum(sel, c => c.presupuesto_campana_usd))}</div><div class="kpi-l">Presupuesto USD</div></div>
-    <div class="kpi"><div class="kpi-v">${int(conv)}</div><div class="kpi-l">Conversaciones</div></div>
-    <div class="kpi"><div class="kpi-v">${conv ? usd(inv / conv) : '—'}</div><div class="kpi-l">Costo por conversación</div></div>
+    <div class="kpi"><div class="kpi-top"><span class="kpi-name"><span class="kpi-ico">${ICO.camp}</span>Campañas</span></div>
+      <div><div class="kpi-v">${int(sel.length)}</div><div class="kpi-sub">${f.mes === 'Todos' ? 'en ' + f.anio : 'en ' + MESES[f.mes - 1].toLowerCase()}</div></div></div>
+    <div class="kpi k2"><div class="kpi-top"><span class="kpi-name"><span class="kpi-ico">${ICO.usd}</span>Inversión</span>${pres ? `<span class="chip">${Math.round(inv / pres * 100)}% usado</span>` : ''}</div>
+      <div><div class="kpi-v">${usd(inv)}</div>${meter(inv, pres)}</div></div>
+    <div class="kpi k3"><div class="kpi-top"><span class="kpi-name"><span class="kpi-ico">${ICO.wallet}</span>Presupuesto</span></div>
+      <div><div class="kpi-v">${usd(pres)}</div><div class="kpi-sub">${pres ? 'Disponible: ' + usd(Math.max(0, pres - inv)) : 'USD'}</div></div></div>
+    <div class="kpi k4"><div class="kpi-top"><span class="kpi-name"><span class="kpi-ico">${ICO.chat}</span>Conversaciones</span></div>
+      <div><div class="kpi-v">${int(conv)}</div><div class="kpi-sub">de las campañas</div></div></div>
+    <div class="kpi dark"><div class="kpi-top"><span class="kpi-name"><span class="kpi-ico">${ICO.tag}</span>Costo por conversación</span></div>
+      <div><div class="kpi-v">${conv ? usd(inv / conv) : '—'}</div><div class="kpi-sub">Inversión ÷ conversaciones</div></div></div>
   </div>
 
   <section class="panel" id="calendario" style="margin-bottom:16px"></section>
@@ -431,10 +454,10 @@ function renderDashboard() {
         <tbody>${meses.map(r => `<tr class="${r.n ? '' : 'zero'}"><td>${r.m}</td><td class="num">${r.n}</td><td class="num">${usd(r.inv)}</td><td class="num">${int(r.conv)}</td><td class="num">${r.cpc != null ? usd(r.cpc) : '—'}</td></tr>`).join('')}</tbody>
         <tfoot><tr><td>Total</td><td class="num">${anual.length}</td><td class="num">${usd(sum(meses, r => r.inv))}</td><td class="num">${int(sum(meses, r => r.conv))}</td><td class="num">${sum(meses, r => r.conv) ? usd(sum(meses, r => r.inv) / sum(meses, r => r.conv)) : '—'}</td></tr></tfoot>
       </table></div>
-      <div class="chart-title">Inversión USD por mes</div>
-      ${barChart(MESES.map(m => m.slice(0, 3)), [{ values: meses.map(r => r.inv), color: 'var(--ink)' }], v => '$' + Math.round(v))}
-      <div class="chart-title">Conversaciones por mes</div>
-      ${barChart(MESES.map(m => m.slice(0, 3)), [{ values: meses.map(r => r.conv), color: '#2F6FB0' }])}
+      <div class="chart-title"><span class="legend-pill"><span class="dot" style="background:var(--c-inv);margin:0"></span>Inversión USD por mes</span></div>
+      ${barChart(MESES.map(m => m.slice(0, 3)), [{ values: meses.map(r => r.inv), color: 'var(--c-inv)' }], v => '$' + Math.round(v))}
+      <div class="chart-title"><span class="legend-pill"><span class="dot" style="background:var(--c-conv);margin:0"></span>Conversaciones por mes</span></div>
+      ${barChart(MESES.map(m => m.slice(0, 3)), [{ values: meses.map(r => r.conv), color: 'var(--c-conv)' }])}
     </section>
     <div class="stack">
       <section class="panel">
@@ -448,8 +471,8 @@ function renderDashboard() {
           <thead><tr><th>Mes</th><th class="num">Unidades</th><th class="num">Por Ads</th></tr></thead>
           <tbody>${meses.map(r => `<tr class="${r.u ? '' : 'zero'}"><td>${r.m}</td><td class="num">${r.u}</td><td class="num">${r.ua}</td></tr>`).join('')}</tbody>
         </table></div>
-        ${barChart(MESES.map(m => m[0]), [{ values: meses.map(r => r.u), color: 'var(--ink)' }, { values: meses.map(r => r.ua), color: '#2E8B6A' }])}
-        <p class="small muted"><span class="dot" style="background:var(--ink)"></span>Unidades <span class="dot" style="background:#2E8B6A;margin-left:10px"></span>Por Ads</p>
+        <div class="chart-title"><span class="legend-pill"><span class="dot" style="background:var(--c-uni);margin:0"></span>Unidades</span><span class="legend-pill"><span class="dot" style="background:var(--c-ads);margin:0"></span>Por Ads</span></div>
+        ${barChart(MESES.map(m => m[0]), [{ values: meses.map(r => r.u), color: 'var(--c-uni)' }, { values: meses.map(r => r.ua), color: 'var(--c-ads)' }])}
       </section>
     </div>
   </div>
@@ -518,28 +541,28 @@ function renderCalendario() {
       let lane = lanes.findIndex(endCol => endCol < c0);
       if (lane === -1) { lane = lanes.length; lanes.push(c1); } else lanes[lane] = c1;
       const cls = ['cal-bar', it.kind === 'e' ? 'evento' : '', it.s < ws ? 'cont-l' : '', it.e > we ? 'cont-r' : ''].join(' ');
-      bars += `<button class="${cls}" style="grid-column:${c0 + 1}/${c1 + 2};grid-row:${lane + 1};background:${it.color || ''}" data-${it.kind === 'c' ? 'open-camp' : 'open-ev'}="${it.id}" title="${esc(it.title)}">${esc(it.label)}</button>`;
+      bars += `<button class="${cls}" style="grid-column:${c0 + 1}/${c1 + 2};grid-row:${lane + 1};${it.color ? '--bc:' + it.color : ''}" data-${it.kind === 'c' ? 'open-camp' : 'open-ev'}="${it.id}" title="${esc(it.title)}">${esc(it.label)}</button>`;
     }
-    const h = 34 + lanes.length * 24 + 6;
+    const h = 40 + lanes.length * 25 + 8;
     weeks += `<div class="cal-week" style="min-height:max(92px, ${h}px)">${days}<div class="cal-bars">${bars}</div></div>`;
     d.setDate(d.getDate() + 7);
   }
   const legend = S.cat.concesionarios.filter(c => S.f.conc === 'Todos' || c.nombre === S.f.conc)
-    .map(c => `<span><span class="dot" style="background:${esc(c.color)}"></span>${esc(c.abrev)} ${esc(c.nombre)}</span>`).join('') +
-    `<span><span class="dot" style="border:1.5px dashed var(--ink)"></span>Evento</span>`;
+    .map(c => `<span class="legend-pill"><span class="dot" style="background:${esc(c.color)};margin:0"></span>${esc(c.nombre)}</span>`).join('') +
+    `<span class="legend-pill"><span class="dot" style="border:1.5px dashed var(--ink);margin:0"></span>Evento</span>`;
   $('#calendario').innerHTML = `
     <div class="cal-head">
-      <div class="btn-row" style="align-items:center">
-        <button class="btn sm" data-cal="-1" aria-label="Mes anterior">‹</button>
-        <div class="cal-title">${MESES[mes - 1]} ${anio}</div>
-        <button class="btn sm" data-cal="1" aria-label="Mes siguiente">›</button>
-        <button class="btn sm ghost" data-cal="hoy">Hoy</button>
+      <div class="cal-nav">
+        <button class="btn icon" data-cal="-1" aria-label="Mes anterior">‹</button>
+        <button class="btn icon" data-cal="1" aria-label="Mes siguiente">›</button>
+        <div class="cal-title"><b>${MESES[mes - 1]}</b> ${anio}</div>
+        <button class="btn sm" data-cal="hoy">Hoy</button>
       </div>
       <div class="cal-legend">${legend}</div>
     </div>
     <div class="cal-dow">${DIAS.map(x => `<div>${x}</div>`).join('')}</div>
     <div class="cal-grid">${weeks}</div>
-    <p class="small muted" style="margin:10px 0 0">Haz clic en un día para ver todas las campañas y eventos activos, o en una barra para ver esa campaña.</p>`;
+    <p class="small muted" style="margin:14px 0 0">Haz clic en un día para ver todas las campañas y eventos activos, o en una barra para ver esa campaña.</p>`;
 }
 
 /* ---------------- Detalle (drawer) ---------------- */
@@ -583,7 +606,7 @@ function campCard(c) {
       <div class="small muted">${esc(c.concesionario)} · ID ${esc(c.identificador_campana || 'sin ID')} · ${fmtDate(c.fecha_lanzamiento)} – ${fmtDate(c.fecha_cierre)}</div></div>
       <button class="btn sm" data-edit-camp="${c.id}">Editar</button>
     </div>
-    <div style="margin-top:8px">${deps.map(d => `<span class="tag">${esc(d)}</span>`).join('')} ${(c.formatos || []).map(x => `<span class="tag" style="background:none">${esc(x)}</span>`).join('')}</div>
+    <div style="margin-top:8px">${deps.map(d => `<span class="tag">${esc(d)}</span>`).join('')} ${(c.formatos || []).map(x => `<span class="tag outline">${esc(x)}</span>`).join('')}</div>
     <div class="kv">${kv.map(([k, v]) => `<div>${k}<b>${v}</b></div>`).join('')}</div>
     ${(c.vehiculos || []).length ? `<div class="table-wrap"><table><thead><tr><th>Vehículo</th><th class="num">Unidades</th><th>Por Ads</th><th>Cliente</th></tr></thead><tbody>
       ${c.vehiculos.map(v => `<tr><td>${esc(v.nombre_vehiculo)}</td><td class="num">${int(v.unidades_vendidas)}</td><td>${esc(v.vendido_por_ads)}</td><td>${esc(v.tipo_cliente)}</td></tr>`).join('')}</tbody></table></div>` : ''}
@@ -592,7 +615,7 @@ function campCard(c) {
   </article>`;
 }
 function evCard(e) {
-  return `<article class="camp-card" style="--c:var(--ink);border-left-style:dashed">
+  return `<article class="camp-card ev">
     <div style="display:flex;justify-content:space-between;gap:10px;align-items:start">
       <div><h3>${esc(e.nombre_evento)}</h3><div class="small muted">Evento · ${esc(e.concesionario)} · ${fmtDate(e.fecha_inicio)} – ${fmtDate(e.fecha_fin)} · ${duracion(e.fecha_inicio, e.fecha_fin)} d</div></div>
       <button class="btn sm" data-edit-ev="${e.id}">Editar</button>
@@ -1429,7 +1452,7 @@ document.addEventListener('click', async e => {
   if (!t) return;
   const d = t.dataset;
 
-  if (t.id === 'themeToggle') return cambiarTema();
+  if (d.themeSet) return cambiarTema(d.themeSet);
   if (d.view) return go(d.view);
   if (t.matches('a[data-open-camp], button[data-open-camp]')) { e.preventDefault(); return verCampana(d.openCamp); }
   if (t.matches('a[data-open-ev], button[data-open-ev]')) { e.preventDefault(); return verEvento(d.openEv); }

@@ -7,7 +7,7 @@
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>📅</text></svg>">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@75..125,400..800&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="styles.css">
 <script>try { var t = localStorage.getItem("tema"); if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; } catch (e) {}</script>
 </head>
@@ -15,19 +15,27 @@
 <div class="app">
   <aside class="rail">
     <div class="brand">
-      <span class="brand-mark">Campañas</span>
-      <span class="brand-sub">Mercadeo · Meta Ads</span>
+      <span class="brand-logo" aria-hidden="true">
+        <svg viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15" rx="4"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg>
+      </span>
+      <span class="brand-text"><span class="brand-mark">Campañas</span><span class="brand-sub">Mercadeo · Meta Ads</span></span>
     </div>
     <nav class="nav" aria-label="Secciones">
-      <button data-view="dashboard" class="active">Dashboard</button>
-      <button data-view="campanas">Campañas</button>
-      <button data-view="eventos">Eventos</button>
-      <button data-view="respaldo">Respaldo</button>
-      <button data-view="catalogos">Catálogos</button>
-      <button data-view="info">Info</button>
+      <button data-view="dashboard" class="active"><svg viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="7" height="7" rx="2"/><rect x="13.5" y="3.5" width="7" height="7" rx="2"/><rect x="3.5" y="13.5" width="7" height="7" rx="2"/><rect x="13.5" y="13.5" width="7" height="7" rx="2"/></svg><span class="lbl">Dashboard</span></button>
+      <button data-view="campanas"><svg viewBox="0 0 24 24"><path d="M4 10v4a1 1 0 0 0 1 1h2l5 4V5L7 9H5a1 1 0 0 0-1 1z"/><path d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12"/></svg><span class="lbl">Campañas</span></button>
+      <button data-view="eventos"><svg viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15" rx="4"/><path d="M3.5 10h17M8 3v4M16 3v4"/><path d="m12 12.6.9 1.8 2 .3-1.45 1.4.35 2-1.8-.95-1.8.95.35-2-1.45-1.4 2-.3z"/></svg><span class="lbl">Eventos</span></button>
+      <button data-view="respaldo"><svg viewBox="0 0 24 24"><path d="M4 7.5A2.5 2.5 0 0 1 6.5 5h11A2.5 2.5 0 0 1 20 7.5v0a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 7.5z"/><path d="M5.5 9v8.5A2.5 2.5 0 0 0 8 20h8a2.5 2.5 0 0 0 2.5-2.5V9M10 13h4"/></svg><span class="lbl">Respaldo</span></button>
+      <button data-view="catalogos"><svg viewBox="0 0 24 24"><path d="M9 6.5h11M9 12h11M9 17.5h11"/><circle cx="4.5" cy="6.5" r="1"/><circle cx="4.5" cy="12" r="1"/><circle cx="4.5" cy="17.5" r="1"/></svg><span class="lbl">Catálogos</span></button>
+      <button data-view="info"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 11v5.5"/><circle cx="12" cy="7.8" r=".6"/></svg><span class="lbl">Info</span></button>
     </nav>
     <div class="rail-foot">
-      <button class="theme-toggle" id="themeToggle" type="button"></button>
+      <div class="theme-switch">
+        <span class="ts-label" id="themeLabel">Modo claro</span>
+        <div class="ts-track" role="group" aria-label="Tema de la pantalla">
+          <button type="button" data-theme-set="light" aria-label="Modo claro"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M4.6 4.6 6 6M18 18l1.4 1.4M2.5 12h2M19.5 12h2M4.6 19.4 6 18M18 6l1.4-1.4"/></svg></button>
+          <button type="button" data-theme-set="dark" aria-label="Modo oscuro"><svg viewBox="0 0 24 24"><path d="M19.5 14.5A8 8 0 0 1 9.5 4.5a8 8 0 1 0 10 10z"/></svg></button>
+        </div>
+      </div>
       <div class="backup-status" id="backupStatus" aria-live="polite"></div>
     </div>
   </aside>
