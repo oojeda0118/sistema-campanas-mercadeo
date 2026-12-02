@@ -56,5 +56,6 @@ La explicación completa de los nombres está en la sección **Info** del sistem
 | `app.js` | Toda la lógica: formularios, validaciones, dashboard, calendario, respaldos |
 | `vendor/jszip.min.js` | Librería para crear y leer los respaldos .zip (JSZip 3.10.1) |
 | `vendor/xlsx.full.min.js` | Librería para exportar a Excel (SheetJS 0.18.5) |
+| `vendor/chart.umd.min.js` | Librería de gráficas del dashboard (Chart.js 4.4.1) |
 
 Las librerías están incluidas en el repositorio para que el sistema funcione sin internet.
