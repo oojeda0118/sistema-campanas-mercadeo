@@ -286,15 +286,34 @@ code { font-family: ui-monospace, "Cascadia Code", Consolas, monospace; font-siz
 /* ============================================================
    Dashboard con widgets arrastrables
    ============================================================ */
-.dash-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; }
-.dash-grid > .w { min-width: 0; }
-.dash-grid > .w.full { grid-column: 1 / -1; }
+.dash-grid { display: grid; grid-template-columns: repeat(var(--cols, 2), minmax(0, 1fr)); column-gap: 16px; row-gap: 0; grid-auto-rows: 4px; grid-auto-flow: row dense; align-items: start; }
+.dash-grid > .w { min-width: 0; align-self: start; }
+.w.collapsed .w-body { display: none; }
+.w.collapsed .w-head { margin-bottom: 0; }
+.w-icon { width: 30px; height: 30px; border: 1px solid var(--line); background: var(--surface-2); border-radius: 50%; cursor: pointer; display: grid; place-items: center; color: var(--muted); padding: 0; flex: none; }
+.w-icon:hover { color: var(--ink); border-color: var(--line-strong); }
+.w-icon svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.w-icon.w-span { width: auto; padding: 0 6px; border-radius: 999px; }
+.w-icon .span-ico { width: 22px; stroke-width: 1.4; }
+.w-icon .span-ico rect.on { fill: currentColor; }
+.dash-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; margin-bottom: 14px; }
+.dash-cols { display: flex; align-items: center; gap: 10px; font-size: 13px; font-weight: 600; color: var(--muted); }
+.dash-cols .seg { min-width: 0; background: var(--surface); box-shadow: var(--shadow-sm); }
+.dash-cols .seg button { padding: 6px 16px; }
+.dash-hidden { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.hidden-chip { display: inline-flex; align-items: center; gap: 6px; border: 1px dashed var(--line-strong); background: var(--surface); border-radius: 999px; padding: 5px 12px; font-size: 13px; font-weight: 500; cursor: pointer; color: var(--muted); }
+.hidden-chip:hover { color: var(--ink); border-style: solid; }
+.hidden-chip svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+.w-kpis .kpis { grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); }
 .w-kpis { padding: 0; }
 .w-kpis .kpis { margin-bottom: 0; }
 .w-kpis .w-head { margin-bottom: 8px; padding: 0 4px; }
 .w-kpis .w-head h2 { font-size: 13px; color: var(--muted); font-weight: 600; }
-.w-head { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; flex-wrap: wrap; }
-.w-title { flex: 1; min-width: 140px; display: grid; }
+.w-kpis .kpi { min-height: 140px; }
+.w-head { display: flex; align-items: flex-start; gap: 10px; margin-bottom: 12px; }
+.w-actions { display: flex; gap: 6px; flex: none; margin-left: auto; }
+.w-ctrl { display: flex; flex-wrap: wrap; gap: 6px; margin: -4px 0 12px 28px; }
+.w-title { flex: 1; min-width: 0; display: grid; padding-top: 3px; }
 .w-title h2 { margin: 0; }
 .w-sub { font-size: 12.5px; color: var(--muted); }
 .w-tools { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
@@ -315,7 +334,7 @@ code { font-family: ui-monospace, "Cascadia Code", Consolas, monospace; font-siz
 .w.dragging, .kpi.dragging { opacity: .45; outline: 2px dashed var(--focus); outline-offset: 3px; }
 .kpis > .kpi[draggable="true"] { cursor: grab; }
 .kbd { display: inline-block; padding: 0 6px; border-radius: 6px; background: var(--surface); border: 1px solid var(--line); font-size: 12px; }
-@media (max-width: 1100px) { .dash-grid { grid-template-columns: 1fr; } }
+@media (max-width: 1100px) { .dash-cols { display: none; } }
 
 /* ============================================================
    Tables

@@ -440,13 +440,20 @@ const METRICAS = { inv: ['Inversión USD', usd], conv: ['Conversaciones', int], 
 const KPI_IDS = ['camp', 'inv', 'pres', 'conv', 'cpc', 'roas'];
 const DASH_DEF = {
   order: ['kpis', 'calendario', 'ch_inv_conv', 'ch_cpc', 'ch_conc', 'ch_formatos', 'ch_unidades', 'ch_dep', 'resumen', 'indicadores', 'porconc', 'eventos'],
-  size: { kpis: 'full', calendario: 'full', porconc: 'full', eventos: 'full' },
+  cols: 2,
+  span: { kpis: 3, calendario: 3, porconc: 3, eventos: 3 }, // 1, 2 o 3 (3 = ancho completo)
+  hidden: [], collapsed: {},
   type: {}, metric: {}, kpis: KPI_IDS,
 };
 function cargarDiseno() {
   let d = {};
   try { d = JSON.parse(localStorage.getItem('dashLayout') || '{}'); } catch { }
-  const L = { ...structuredClone(DASH_DEF), ...d, size: { ...DASH_DEF.size, ...(d.size || {}) }, type: { ...(d.type || {}) }, metric: { ...(d.metric || {}) } };
+  const L = { ...structuredClone(DASH_DEF), ...d, span: { ...DASH_DEF.span, ...(d.span || {}) }, type: { ...(d.type || {}) }, metric: { ...(d.metric || {}) }, collapsed: { ...(d.collapsed || {}) } };
+  // Diseños guardados con la versión anterior (media columna / ancho completo)
+  if (d.size && !d.span) for (const [k, v] of Object.entries(d.size)) L.span[k] = v === 'full' ? 3 : 1;
+  delete L.size;
+  L.cols = [2, 3].includes(Number(L.cols)) ? Number(L.cols) : 2;
+  L.hidden = (L.hidden || []).filter(id => DASH_DEF.order.includes(id));
   L.order = [...(L.order || []).filter(id => DASH_DEF.order.includes(id)), ...DASH_DEF.order.filter(id => !(L.order || []).includes(id))];
   L.kpis = [...(L.kpis || []).filter(id => KPI_IDS.includes(id)), ...KPI_IDS.filter(id => !(L.kpis || []).includes(id))];
   return L;
@@ -606,12 +613,39 @@ function kpisHtml(D) {
 }
 
 const ICO_DRAG = '<svg viewBox="0 0 24 24"><circle cx="9" cy="6" r="1.4"/><circle cx="15" cy="6" r="1.4"/><circle cx="9" cy="12" r="1.4"/><circle cx="15" cy="12" r="1.4"/><circle cx="9" cy="18" r="1.4"/><circle cx="15" cy="18" r="1.4"/></svg>';
+const ICO_EYE = '<svg viewBox="0 0 24 24"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/></svg>';
+const ICO_EYE_OFF = '<svg viewBox="0 0 24 24"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/><path d="M4 20 20 4"/></svg>';
+const ICO_COL = '<svg viewBox="0 0 24 24"><path d="M6 12h12"/></svg>';
+const ICO_EXP = '<svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>';
+function colsEfectivas() { return innerWidth < 1100 ? 1 : (DL?.cols || 2); }
+function spanTxt(n, cols) { return n >= cols ? 'ancho completo' : n === 1 ? (cols === 3 ? 'un tercio' : 'media columna') : 'dos tercios'; }
+function spanIco(n, cols) {
+  const w = 18 / cols;
+  return `<svg viewBox="0 0 24 24" class="span-ico">${Array.from({ length: cols }, (_, i) => `<rect x="${3 + i * w + .8}" y="6" width="${w - 1.6}" height="12" rx="1.5" class="${i < Math.min(n, cols) ? 'on' : ''}"/>`).join('')}</svg>`;
+}
+function siguienteSpan(id) { const c = DL.cols, n = Math.min(DL.span[id] || 1, c); return n >= c ? 1 : n + 1; }
+/* Empaquetado tipo mampostería: cada tarjeta ocupa exactamente su alto, sin huecos */
+let RO = null;
+function activarMasonry() {
+  const g = $('.dash-grid'); if (!g) return;
+  if (RO) RO.disconnect();
+  const ajustar = el => { const h = el.getBoundingClientRect().height; el.style.gridRowEnd = `span ${Math.max(1, Math.ceil((h + 16) / 4))}`; };
+  RO = new ResizeObserver(entries => entries.forEach(e => ajustar(e.target)));
+  $$(':scope > .w', g).forEach(el => { ajustar(el); RO.observe(el); });
+}
+let ultimoCols = null;
+addEventListener('resize', () => {
+  if (S.view !== 'dashboard' || !DL) return;
+  const c = colsEfectivas();
+  if (c !== ultimoCols) { ultimoCols = c; renderDashboard(); }
+});
 function renderDashboard() {
   CHARTS.forEach(ch => ch.destroy()); CHARTS = [];
   DL = cargarDiseno();
   const D = datosDashboard();
   const pend = [];
-  const widgets = DL.order.map(id => {
+  const cols = colsEfectivas(); ultimoCols = cols;
+  const widgets = DL.order.filter(id => !DL.hidden.includes(id)).map(id => {
     const W = WIDGETS[id]; const R = W.render(D, DL);
     if (!R) return '';
     const tipo = W.types ? (W.types.includes(DL.type[id]) ? DL.type[id] : W.types[0]) : null;
@@ -623,27 +657,33 @@ function renderDashboard() {
       else if (vacio) body = `<div class="w-empty">Sin datos para los filtros elegidos.</div>`;
       else { body = `<div class="chart-box ${tipo === 'doughnut' ? 'dona' : ''}"><canvas id="cv_${id}" role="img" aria-label="${esc(W.title)}"></canvas></div>`; pend.push([id, tipo, R.chart]); }
     }
-    const full = (DL.size[id] || 'half') === 'full';
-    const controles = `${W.metrics ? `<select class="w-sel" data-wmetric="${id}" aria-label="Métrica">${W.metrics.map(m => `<option value="${m}" ${(DL.metric[id] || W.metrics[0]) === m ? 'selected' : ''}>${METRICAS[m][0]}</option>`).join('')}</select>` : ''}
-      ${W.types ? `<select class="w-sel" data-wtype="${id}" aria-label="Tipo de gráfica">${W.types.map(t => `<option value="${t}" ${tipo === t ? 'selected' : ''}>${TIPOS_GRAFICA[t]}</option>`).join('')}</select>` : ''}
-      ${id !== 'kpis' ? `<button class="w-btn" data-wsize="${id}" title="${full ? 'Media columna' : 'Ancho completo'}" aria-label="${full ? 'Reducir a media columna' : 'Ampliar a ancho completo'}">${full ? '⇥⇤' : '⇤⇥'}</button>` : ''}`;
-    return `<section class="w ${full ? 'full' : ''} ${id === 'kpis' ? 'w-kpis' : 'panel'}" data-w="${id}">
+    const span = Math.min(DL.span[id] || 1, cols);
+    const col = !!DL.collapsed[id];
+    const sigSpan = siguienteSpan(id);
+    const selects = `${W.metrics ? `<select class="w-sel" data-wmetric="${id}" aria-label="Métrica">${W.metrics.map(m => `<option value="${m}" ${(DL.metric[id] || W.metrics[0]) === m ? 'selected' : ''}>${METRICAS[m][0]}</option>`).join('')}</select>` : ''}${W.types ? `<select class="w-sel" data-wtype="${id}" aria-label="Tipo de gráfica">${W.types.map(t => `<option value="${t}" ${tipo === t ? 'selected' : ''}>${TIPOS_GRAFICA[t]}</option>`).join('')}</select>` : ''}`;
+    const iconos = `${cols > 1 ? `<button class="w-icon w-span" data-wsize="${id}" title="Ancho: ${spanTxt(span, cols)} · clic para ${spanTxt(sigSpan, cols)}" aria-label="Cambiar ancho a ${spanTxt(sigSpan, cols)}">${spanIco(span, cols)}</button>` : ''}<button class="w-icon" data-wcollapse="${id}" title="${col ? 'Expandir' : 'Colapsar'}" aria-label="${col ? 'Expandir' : 'Colapsar'} ${esc(W.title)}" aria-expanded="${!col}">${col ? ICO_EXP : ICO_COL}</button><button class="w-icon" data-whide="${id}" title="Ocultar" aria-label="Ocultar ${esc(W.title)}">${ICO_EYE_OFF}</button>`;
+    return `<section class="w ${col ? 'collapsed' : ''} ${id === 'kpis' ? 'w-kpis' : 'panel'}" data-w="${id}" style="grid-column:span ${span}">
       <div class="w-head"><button class="w-handle" data-handle="${id}" aria-label="Mover ${esc(W.title)} (arrastra o usa las flechas)" title="Arrastra para mover">${ICO_DRAG}</button>
         <div class="w-title"><h2>${esc(W.title)}</h2>${R.sub ? `<span class="w-sub">${esc(R.sub)}</span>` : ''}</div>
-        <div class="w-tools">${controles}</div></div>
+        <div class="w-actions">${iconos}</div></div>
+      ${selects && !col ? `<div class="w-ctrl">${selects}</div>` : ''}
       <div class="w-body">${body}</div></section>`;
   }).join('');
 
   $('#view').innerHTML = `
   <div class="page-head">
     <div><h1>Dashboard de <b>campañas</b></h1>
-    <p class="lead">Meta Ads · Usa los filtros para consultar otro año, mes, concesionario o departamento. Arrastra las tarjetas por <span class="kbd">⠿</span> para ordenarlas a tu gusto.</p></div>
+    <p class="lead">Meta Ads · Usa los filtros para consultar otro año, mes, concesionario o departamento. Arrastra las tarjetas por <span class="kbd">⠿</span>; en su esquina puedes cambiar el ancho, colapsarlas u ocultarlas.</p></div>
     ${filtrosHtml(S.f, '')}
   </div>
-  <div class="dash-grid" data-dnd="w">${widgets}</div>
-  <div style="text-align:center;margin-top:18px"><button class="btn sm ghost" data-act="dash-reset">Restablecer el orden y las gráficas</button></div>`;
+  <div class="dash-bar">
+    <div class="dash-cols"><span>Columnas</span><div class="seg">${[2, 3].map(n => `<button type="button" class="${DL.cols === n ? 'on' : ''}" data-dcols="${n}">${n}</button>`).join('')}</div></div>
+    ${DL.hidden.length ? `<div class="dash-hidden"><span class="muted small">Ocultos:</span>${DL.hidden.map(id => `<button class="hidden-chip" data-wshow="${id}" title="Mostrar de nuevo">${ICO_EYE} ${esc(WIDGETS[id].title)}</button>`).join('')}</div>` : ''}
+  </div>
+  <div class="dash-grid" data-dnd="w" style="--cols:${cols}">${widgets}</div>
+  <div style="text-align:center;margin-top:18px"><button class="btn sm ghost" data-act="dash-reset">Restablecer el diseño del dashboard</button></div>`;
   renderCalendario();
-  if (typeof Chart !== 'undefined') {
+  if (typeof Chart !== 'undefined' && pend.length) {
     Chart.defaults.font.family = cssVar('--font') || 'sans-serif';
     Chart.defaults.color = cssVar('--muted');
     for (const [id, tipo, ch] of pend) {
@@ -651,6 +691,7 @@ function renderDashboard() {
       CHARTS.push(new Chart($('#cv_' + id), configGrafica(tipo, ch.labels, series, ch.colores)));
     }
   } else pend.forEach(([id]) => { const b = $(`[data-w="${id}"] .w-body`); if (b) b.innerHTML = '<div class="w-empty">No se cargó la librería de gráficas (vendor/chart.umd.min.js).</div>'; });
+  activarMasonry();
 }
 
 /* Arrastrar y soltar (tarjetas y widgets) */
@@ -679,9 +720,8 @@ document.addEventListener('dragover', e => {
   if (!over || over === DRAG || over.parentElement !== cont) { if (e.target.closest?.(`[data-dnd="${cont.dataset.dnd}"]`)) e.preventDefault(); return; }
   e.preventDefault();
   const r = over.getBoundingClientRect();
-  const antes = (r.width < cont.clientWidth * .9 && cont.dataset.dnd === 'w') || cont.dataset.dnd === 'kpi'
-    ? (e.clientY < r.top + r.height / 2 && e.clientX < r.right) && (e.clientX < r.left + r.width / 2 || e.clientY < r.top + r.height / 3)
-    : e.clientY < r.top + r.height / 2;
+  const ancho = r.width < cont.clientWidth * .9;
+  const antes = ancho ? (e.clientX < r.left + r.width / 2) : (e.clientY < r.top + r.height / 2);
   cont.insertBefore(DRAG, antes ? over : over.nextSibling);
 });
 document.addEventListener('dragend', () => {
@@ -1883,7 +1923,11 @@ document.addEventListener('click', async e => {
   }
   if (d.close !== undefined) return closeDrawer();
   if (d.lbset) return lightbox(d.lbset, Number(d.i) || 0);
-  if (d.wsize) { const L = cargarDiseno(); L.size[d.wsize] = (L.size[d.wsize] || 'half') === 'full' ? 'half' : 'full'; guardarDiseno(L); return renderDashboard(); }
+  if (d.wsize) { const L = cargarDiseno(); const c = L.cols, n = Math.min(L.span[d.wsize] || 1, c); L.span[d.wsize] = n >= c ? 1 : n + 1; guardarDiseno(L); return renderDashboard(); }
+  if (d.wcollapse) { const L = cargarDiseno(); L.collapsed[d.wcollapse] = !L.collapsed[d.wcollapse]; guardarDiseno(L); return renderDashboard(); }
+  if (d.whide) { const L = cargarDiseno(); if (!L.hidden.includes(d.whide)) L.hidden.push(d.whide); guardarDiseno(L); toast(`“${WIDGETS[d.whide].title}” oculto. Puedes mostrarlo de nuevo arriba del dashboard.`); return renderDashboard(); }
+  if (d.wshow) { const L = cargarDiseno(); L.hidden = L.hidden.filter(x => x !== d.wshow); guardarDiseno(L); return renderDashboard(); }
+  if (d.dcols) { const L = cargarDiseno(); L.cols = Number(d.dcols); guardarDiseno(L); return renderDashboard(); }
   if (d.handle) return;
   if (d.lbStep) return lightbox(LB.key, (LB.i + Number(d.lbStep) + LB.n) % LB.n);
   if (d.lbClose !== undefined) return $('#lightbox').close();
@@ -1948,7 +1992,7 @@ document.addEventListener('click', async e => {
   const a = d.act;
   if (!a) return;
   if (a === 'guardar-carpeta') return guardarEnCarpeta();
-  if (a === 'dash-reset') { if (confirm('¿Volver al orden y las gráficas originales del dashboard?')) { try { localStorage.removeItem('dashLayout'); } catch { } renderDashboard(); } return; }
+  if (a === 'dash-reset') { if (confirm('¿Volver al diseño original del dashboard? Se mostrarán los widgets ocultos y se restaurarán el orden, los anchos y las gráficas.')) { try { localStorage.removeItem('dashLayout'); } catch { } renderDashboard(); } return; }
   if (a === 'respaldar-ya') return (soportaCarpeta() ? guardarEnCarpeta() : descargarRespaldo());
   if (a === 'elegir-carpeta') return elegirCarpeta();
   if (a === 'descargar') return descargarRespaldo();
