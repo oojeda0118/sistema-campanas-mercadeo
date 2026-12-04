@@ -29,7 +29,8 @@ const esVehiculo = v => !!catVenta(v.categoria).veh;
 // Qué secciones del formulario aparecen según el departamento
 const GRUPOS = {
   vehiculos: ['VEN', 'VEU'],
-  servicio: ['SER', 'LAT'],
+  servicio: ['SER'],
+  lat: ['LAT'],
   repuestos: ['REP', 'ACC'],
   t100: ['T100'],
 };
@@ -71,6 +72,8 @@ const INDICADORES = [
   { k: 'presupuesto_campana_usd', n: 'Presupuesto de la campaña (USD)', d: '' },
   { k: 'cpu_obtenidos', n: 'CPU obtenidos', d: '' },
   { k: 'cpu_obtenidos_ads', n: 'CPU obtenidos por Ads', d: '' },
+  { k: 'bpu_obtenidos', n: 'BPU obtenidos', d: 'Latonería y pintura (solo concesionarios con LAT).' },
+  { k: 'bpu_obtenidos_ads', n: 'BPU obtenidos por Ads', d: '' },
   { k: 'tickets_recibidos', n: 'Tickets recibidos', d: '' },
   { k: 'tickets_concretados', n: 'Tickets concretados', d: '' },
   { k: 'cambios_realizados', n: 'Cambios realizados', d: '' },
@@ -126,6 +129,9 @@ const S = {
   cal: { anio: null, mes: null },
   lista: { anio: 'Todos', conc: 'Todos', dep: 'Todos', q: '' },
   infoEdit: false,
+  metas: {},     // { 2027: { Datoca: { nuevos: 25, usados: 25 } } }
+  reportes: {},  // { '2027-07_2027-08': { Datoca: { resumen, contenido, diseno, feed: [ids], updatedAt } } }
+  rep: null,     // filtros y página del reporte
 };
 
 /* ---------------- Utilidades ---------------- */
@@ -188,6 +194,11 @@ function normalizarCampana(c) {
     c.ventas = (c.vehiculos || []).map(v => ({ id: v.id || uid(), categoria: usado ? 'Vehículo usado' : 'Vehículo nuevo', descripcion: v.nombre_vehiculo || '', cantidad: v.unidades_vendidas, vendido_por_ads: v.vendido_por_ads || 'No', tipo_cliente: v.tipo_cliente || '' }));
   }
   delete c.vehiculos;
+  // Campañas solo de latonería guardadas antes de separar CPU (servicio) y BPU (latonería)
+  const ds = c.departamentos || [];
+  if (ds.includes('LAT') && !ds.includes('SER') && c.bpu_obtenidos == null && c.cpu_obtenidos != null) {
+    c.bpu_obtenidos = c.cpu_obtenidos; c.bpu_obtenidos_ads = c.cpu_obtenidos_ads ?? null; c.cpu_obtenidos = null; c.cpu_obtenidos_ads = null;
+  }
   return c;
 }
 const costoAnuncio = a => (a.conversaciones > 0 && a.inversion != null && !isNaN(a.inversion)) ? a.inversion / a.conversaciones : null;
@@ -306,6 +317,8 @@ async function cargarTodo() {
   S.eventos = await DB.all('eventos');
   S.cat = Object.assign(structuredClone(DEFAULT_CATALOGOS), await kvGet('catalogos', {}));
   S.info = Object.assign(structuredClone(DEFAULT_INFO), await kvGet('info', {}));
+  S.metas = await kvGet('metas', {});
+  S.reportes = await kvGet('reportes', {});
   S.meta = Object.assign({ ultimoRespaldo: null, cambios: 0 }, await kvGet('meta', {}));
   // Migraciones de catálogo que se aplican una sola vez
   const mig = await kvGet('migraciones', {});
@@ -388,6 +401,7 @@ function render() {
   else if (v === 'respaldo') renderRespaldo();
   else if (v === 'catalogos') renderCatalogos();
   else if (v === 'info') renderInfo();
+  else if (v === 'reporte') renderReporte();
   hydrateImgs($('#view'));
 }
 
@@ -434,12 +448,34 @@ function meter(v, total) {
   const p = v / total, on = Math.min(10, Math.round(p * 10));
   return `<div class="meter" style="margin-top:12px" title="${Math.round(p * 100)}% del presupuesto">${Array.from({ length: 10 }, (_, i) => `<i class="${i < on ? (p > 1 ? 'over' : 'on') : ''}"></i>`).join('')}</div>`;
 }
+/* ---------------- Metas anuales ---------------- */
+// Unidades vendidas por Ads (vehículos nuevos o usados) desde enero hasta el mes indicado
+function unidadesMeta(conc, anio, hastaMes, categoria) {
+  return sum(S.campanas.filter(c => c.concesionario === conc && anioDe(c) === anio && mesDe(c) <= hastaMes),
+    c => sum((c.ventas || []).filter(v => v.categoria === categoria && v.vendido_por_ads === 'Si'), v => v.cantidad));
+}
+const metaDe = (conc, anio) => (S.metas[anio] || {})[conc] || {};
+function barraMeta(valor, meta, etiqueta) {
+  const pct = meta ? Math.min(100, valor / meta * 100) : 0;
+  return `<div class="meta-row"><span class="meta-lbl">${etiqueta}</span>
+    <div class="meta-track" role="progressbar" aria-valuemin="0" aria-valuemax="${meta || 0}" aria-valuenow="${valor}"><div class="meta-fill ${meta && valor >= meta ? 'done' : ''}" style="width:${meta ? Math.max(pct, valor ? 3 : 0) : 0}%"></div></div>
+    <span class="meta-val">${meta ? `<b>${int(valor)}</b> de ${int(meta)}` : `<b>${int(valor)}</b> · sin meta`}</span></div>`;
+}
+async function guardarMeta(anio, conc, campo, valor) {
+  const n = parseNum(valor);
+  if (n != null && (isNaN(n) || n < 0 || !Number.isInteger(n))) { toast('La meta debe ser un número entero, mayor o igual a 0.', 'error'); return false; }
+  S.metas[anio] ||= {}; S.metas[anio][conc] ||= {};
+  S.metas[anio][conc][campo] = n;
+  await kvSet('metas', S.metas); await marcarCambio();
+  return true;
+}
+
 /* ---------------- Diseño del dashboard (arrastrable, se guarda en este equipo) ---------------- */
 const TIPOS_GRAFICA = { combo: 'Combinado', bar: 'Barras', hbar: 'Barras horizontales', line: 'Líneas', area: 'Área', doughnut: 'Dona', table: 'Tabla' };
 const METRICAS = { inv: ['Inversión USD', usd], conv: ['Conversaciones', int], cpc: ['Costo por conversación', usd], uni: ['Unidades vendidas', int], ing: ['Ingresos aprox. USD', usd] };
 const KPI_IDS = ['camp', 'inv', 'pres', 'conv', 'cpc', 'roas'];
 const DASH_DEF = {
-  order: ['kpis', 'calendario', 'ch_inv_conv', 'ch_cpc', 'ch_conc', 'ch_formatos', 'ch_unidades', 'ch_dep', 'resumen', 'indicadores', 'porconc', 'eventos'],
+  order: ['kpis', 'metas', 'calendario', 'ch_inv_conv', 'ch_cpc', 'ch_conc', 'ch_formatos', 'ch_unidades', 'ch_dep', 'resumen', 'indicadores', 'porconc', 'eventos'],
   cols: 2,
   span: { kpis: 3, calendario: 3, porconc: 3, eventos: 3 }, // 1, 2 o 3 (3 = ancho completo)
   hidden: [], collapsed: {},
@@ -518,8 +554,9 @@ function datosDashboard() {
     return { m, n: cs.length, inv, conv, cpc: conv ? inv / conv : null, u: sum(cs, unidades), ua: sum(cs, unidadesAds) };
   });
   const filas = [
-    ['CPU obtenidos', sum(sel, c => c.cpu_obtenidos), 'LAT y SER'],
-    ['CPU obtenidos por Ads', sum(sel, c => c.cpu_obtenidos_ads), 'LAT y SER'],
+    ['CPU obtenidos', sum(sel, c => c.cpu_obtenidos), 'SER'],
+    ['CPU obtenidos por Ads', sum(sel, c => c.cpu_obtenidos_ads), 'SER'],
+    ...(sel.some(c => (c.departamentos || []).includes('LAT')) ? [['BPU obtenidos', sum(sel, c => c.bpu_obtenidos), 'LAT'], ['BPU obtenidos por Ads', sum(sel, c => c.bpu_obtenidos_ads), 'LAT']] : []),
     ['Tickets recibidos', sum(sel, c => c.tickets_recibidos), 'REP y ACC'],
     ['Tickets concretados', sum(sel, c => c.tickets_concretados), 'REP y ACC'],
     ['Cambios realizados', sum(sel, c => c.cambios_realizados), 'T100'],
@@ -542,6 +579,16 @@ function metricaDe(cs, m) {
 const WIDGETS = {
   kpis: { title: 'Indicadores principales', render: D => ({ html: kpisHtml(D) }) },
   calendario: { title: 'Calendario de campañas', render: () => ({ html: '<div id="calendario"></div>' }) },
+  metas: { title: 'Metas anuales de vehículos', render: D => {
+    const anio = Number(D.f.anio);
+    const cc = S.cat.concesionarios.filter(c => D.f.conc === 'Todos' || c.nombre === D.f.conc);
+    return { sub: `Año ${anio} · avance con ventas por Ads desde enero`, html: `<div class="metas-list">${cc.map(c => { const m = metaDe(c.nombre, anio);
+      const n = unidadesMeta(c.nombre, anio, 12, 'Vehículo nuevo'), u = unidadesMeta(c.nombre, anio, 12, 'Vehículo usado');
+      return `<div class="meta-item"><div class="meta-head"><span class="dot" style="background:${esc(c.color)}"></span><b>${esc(c.nombre)}</b>
+        <label class="meta-in">Nuevos<input class="inp" inputmode="numeric" data-meta="${anio}|${esc(c.nombre)}|nuevos" value="${m.nuevos ?? ''}" placeholder="Meta"></label>
+        <label class="meta-in">Usados<input class="inp" inputmode="numeric" data-meta="${anio}|${esc(c.nombre)}|usados" value="${m.usados ?? ''}" placeholder="Meta"></label></div>
+        <div class="meta-bars">${barraMeta(n, m.nuevos, 'Nuevos')}${barraMeta(u, m.usados, 'Usados')}</div></div>`; }).join('')}</div>` };
+  } },
   ch_inv_conv: { title: 'Inversión y conversaciones por mes', types: ['combo', 'bar', 'line', 'area', 'table'],
     render: D => ({ chart: { labels: MESES.map(m => m.slice(0, 3)), series: [
       { label: 'Inversión USD', data: D.meses.map(r => r.inv), color: 'var(--c-inv)', fmt: usd },
@@ -887,6 +934,7 @@ function campCard(c) {
     ['Conversaciones', int(c.conversaciones_obtenidas)], ['Costo/conversación', costoConv(c) != null ? usd(costoConv(c)) : '—'],
   ];
   if (enGrupo(deps, 'servicio')) kv.push(['CPU obtenidos', int(c.cpu_obtenidos)], ['CPU por Ads', int(c.cpu_obtenidos_ads)]);
+  if (enGrupo(deps, 'lat')) kv.push(['BPU obtenidos', int(c.bpu_obtenidos)], ['BPU por Ads', int(c.bpu_obtenidos_ads)]);
   if (enGrupo(deps, 'repuestos')) kv.push(['Tickets recibidos', int(c.tickets_recibidos)], ['Tickets concretados', int(c.tickets_concretados)]);
   if (enGrupo(deps, 't100')) kv.push(['Cambios realizados', int(c.cambios_realizados)]);
   if ((c.ventas || []).some(esVehiculo)) kv.push(['Unidades vendidas', int(unidades(c))], ['Unidades por Ads', int(unidadesAds(c))]);
@@ -1091,8 +1139,11 @@ function abrirFormCampana(id, fecha) {
       ${fld('conversaciones_obtenidas', 'Conversaciones obtenidas', 'int')}
       <div class="f"><span>Costo por conversación</span><div class="computed" id="costoCalc">—</div></div>
     </div></fieldset>
-    <fieldset data-grupo="servicio"><legend>Servicio y latonería (SER, LAT)</legend><div class="fgrid">
+    <fieldset data-grupo="servicio"><legend>Servicio (SER)</legend><div class="fgrid">
       ${fld('cpu_obtenidos', 'CPU obtenidos', 'int')}${fld('cpu_obtenidos_ads', 'CPU obtenidos por Ads', 'int')}${fld('categoria_servicios', 'Categoría de servicios', 'text')}
+    </div></fieldset>
+    <fieldset data-grupo="lat"><legend>Latonería y pintura (LAT)</legend><div class="fgrid">
+      ${fld('bpu_obtenidos', 'BPU obtenidos', 'int')}${fld('bpu_obtenidos_ads', 'BPU obtenidos por Ads', 'int')}
     </div></fieldset>
     <fieldset data-grupo="repuestos"><legend>Repuestos y accesorios (REP, ACC)</legend><div class="fgrid">
       ${fld('tickets_recibidos', 'Tickets recibidos', 'int')}${fld('tickets_concretados', 'Tickets concretados', 'int')}
@@ -1264,14 +1315,16 @@ async function agregarImagenes(files, destino) {
     try { blob = await comprimir(file); } catch { toast('No se pudo leer una de las imágenes.', 'error'); continue; }
     const id = uid();
     pendingImgs.set(id, blob);
-    if (destino === 'ev') FE.imagenes.push(id);
+    if (destino === 'feed') { if (RE && RE.feed.length < 6) RE.feed.push(id); }
+    else if (destino === 'ev') FE.imagenes.push(id);
     else if (destino === 'principal') F.principal = [id];
     else {
       const a = F.anuncios[Number(destino.slice(1))];
       if (a && a.imagenes.length < MAX_IMGS_FORMATO) a.imagenes.push(id);
     }
   }
-  if (destino === 'ev') renderEvImgs();
+  if (destino === 'feed') renderFeedEdit();
+  else if (destino === 'ev') renderEvImgs();
   else if (destino === 'principal') renderPrincipal();
   else renderAnuncios();
 }
@@ -1292,10 +1345,11 @@ function validarCampana(c) {
     if (suf && c.concesionario && !idm.endsWith(suf)) warn.push(`El identificador no termina en ${suf}, que es el final habitual de las campañas de ${c.concesionario}. Verifica que el concesionario sea el correcto.`);
   }
   const money = ['presupuesto_campana_usd', 'importe_gastado_usd'];
-  const ints = ['conversaciones_obtenidas', 'cpu_obtenidos', 'cpu_obtenidos_ads', 'tickets_recibidos', 'tickets_concretados', 'cambios_realizados'];
-  const nombres = { presupuesto_campana_usd: 'Presupuesto', importe_gastado_usd: 'Importe gastado', conversaciones_obtenidas: 'Conversaciones', cpu_obtenidos: 'CPU obtenidos', cpu_obtenidos_ads: 'CPU por Ads', tickets_recibidos: 'Tickets recibidos', tickets_concretados: 'Tickets concretados', cambios_realizados: 'Cambios realizados' };
+  const ints = ['conversaciones_obtenidas', 'cpu_obtenidos', 'cpu_obtenidos_ads', 'bpu_obtenidos', 'bpu_obtenidos_ads', 'tickets_recibidos', 'tickets_concretados', 'cambios_realizados'];
+  const nombres = { presupuesto_campana_usd: 'Presupuesto', importe_gastado_usd: 'Importe gastado', conversaciones_obtenidas: 'Conversaciones', cpu_obtenidos: 'CPU obtenidos', cpu_obtenidos_ads: 'CPU por Ads', bpu_obtenidos: 'BPU obtenidos', bpu_obtenidos_ads: 'BPU por Ads', tickets_recibidos: 'Tickets recibidos', tickets_concretados: 'Tickets concretados', cambios_realizados: 'Cambios realizados' };
   for (const k of money) if (c[k] != null && (isNaN(c[k]) || c[k] < 0)) { err.push(`${nombres[k]} debe ser un monto válido, mayor o igual a 0.`); bad.add(k); }
   for (const k of ints) if (c[k] != null && (isNaN(c[k]) || c[k] < 0 || !Number.isInteger(c[k]))) { err.push(`${nombres[k]} debe ser un número entero, mayor o igual a 0.`); bad.add(k); }
+  if (c.bpu_obtenidos_ads != null && c.bpu_obtenidos != null && c.bpu_obtenidos_ads > c.bpu_obtenidos) { err.push('Los BPU por Ads no pueden ser más que los BPU obtenidos.'); bad.add('bpu_obtenidos_ads'); }
   if (c.cpu_obtenidos_ads != null && c.cpu_obtenidos != null && c.cpu_obtenidos_ads > c.cpu_obtenidos) { err.push('Los CPU por Ads no pueden ser más que los CPU obtenidos.'); bad.add('cpu_obtenidos_ads'); }
   if (c.tickets_concretados != null && c.tickets_recibidos != null && c.tickets_concretados > c.tickets_recibidos) { err.push('Los tickets concretados no pueden ser más que los recibidos.'); bad.add('tickets_concretados'); }
   if (c.importe_gastado_usd != null && c.presupuesto_campana_usd != null && c.importe_gastado_usd > c.presupuesto_campana_usd * 1.1) warn.push('El importe gastado supera el presupuesto en más de 10%.');
@@ -1325,6 +1379,7 @@ async function guardarCampana() {
     .filter(v => v.descripcion || v.cantidad != null);
   // Limpiar secciones que no aplican a los departamentos marcados
   if (!enGrupo(c.departamentos, 'servicio')) { c.cpu_obtenidos = null; c.cpu_obtenidos_ads = null; c.categoria_servicios = ''; }
+  if (!enGrupo(c.departamentos, 'lat')) { c.bpu_obtenidos = null; c.bpu_obtenidos_ads = null; }
   if (!enGrupo(c.departamentos, 'repuestos')) { c.tickets_recibidos = null; c.tickets_concretados = null; c.categoria_repuestos = ''; c.formato_anuncio = ''; }
   if (!enGrupo(c.departamentos, 't100')) c.cambios_realizados = null;
   c.anuncios = F.anuncios.map(a => ({ ...a, nombre: (a.nombre || '').trim(), inversion: parseNum(a.inversion), conversaciones: parseNum(a.conversaciones) }))
@@ -1368,7 +1423,7 @@ function cerrarModal(descartar = true) {
       if (imgCache.has(id)) { URL.revokeObjectURL(imgCache.get(id)); imgCache.delete(id); }
     }
   }
-  F = null; FE = null; activeDrop = null;
+  F = null; FE = null; RE = null; activeDrop = null;
   const m = $('#modal');
   if (m.open) m.close();
 }
@@ -1544,7 +1599,16 @@ async function construirZip() {
       zip.file(path, blob); mapa[id] = path;
     }
   }
-  const datos = { app: 'campanas-mercadeo', version: 1, exportado: nowIso(), campanas: S.campanas, eventos: S.eventos, catalogos: S.cat, info: S.info, imagenes: mapa };
+  for (const [pk, porConc] of Object.entries(S.reportes)) {
+    for (const [conc, r] of Object.entries(porConc)) {
+      for (const [ii, id] of (r.feed || []).entries()) {
+        const blob = await getImgBlob(id); if (!blob) continue;
+        const path = unico(`fotos/reportes/${pk}/${safeFolder(conc)}/` + nombreFotoFeed(pk, conc, ii));
+        zip.file(path, blob); mapa[id] = path;
+      }
+    }
+  }
+  const datos = { app: 'campanas-mercadeo', version: 1, exportado: nowIso(), campanas: S.campanas, eventos: S.eventos, catalogos: S.cat, info: S.info, metas: S.metas, reportes: S.reportes, imagenes: mapa };
   zip.file('datos.json', JSON.stringify(datos, null, 1), { compression: 'DEFLATE' });
   zip.file('LEEME.txt', LEEME);
   return zip.generateAsync({ type: 'blob' });
@@ -1617,6 +1681,9 @@ async function importarRespaldo(file, modo) {
     for (const e of evs) { await DB.put('eventos', e); for (const id of idsImagenesEvento(e)) await leerImg(id); }
     if (datos.catalogos) await kvSet('catalogos', datos.catalogos);
     if (datos.info) await kvSet('info', datos.info);
+    await kvSet('metas', datos.metas || {});
+    await kvSet('reportes', datos.reportes || {});
+    for (const porConc of Object.values(datos.reportes || {})) for (const r of Object.values(porConc)) for (const id of r.feed || []) await leerImg(id);
     await cargarTodo();
     S.meta.cambios = 0; await kvSet('meta', S.meta);
     renderBackupStatus(); render();
@@ -1657,6 +1724,23 @@ async function importarRespaldo(file, modo) {
     for (const k of ['notas_archivos', 'notas_generales']) if (!i[k] && d[k]) i[k] = d[k];
     await kvSet('info', i);
   }
+  // Metas: se completan las que falten
+  for (const [anio, porConc] of Object.entries(datos.metas || {})) for (const [conc, m] of Object.entries(porConc)) {
+    S.metas[anio] ||= {};
+    if (!S.metas[anio][conc]) { S.metas[anio][conc] = m; res.nuevas++; }
+  }
+  await kvSet('metas', S.metas);
+  // Textos del reporte: gana la versión más reciente
+  for (const [pk, porConc] of Object.entries(datos.reportes || {})) for (const [conc, r] of Object.entries(porConc)) {
+    S.reportes[pk] ||= {};
+    const l = S.reportes[pk][conc];
+    if (!l || (r.updatedAt || '') > (l.updatedAt || '')) {
+      if (l) await borrarImagenes((l.feed || []).filter(id => !(r.feed || []).includes(id)));
+      S.reportes[pk][conc] = r; for (const id of r.feed || []) if (!(await DB.get('imagenes', id))) await leerImg(id);
+      res[l ? 'actualizadas' : 'nuevas']++;
+    }
+  }
+  await kvSet('reportes', S.reportes);
   await cargarTodo();
   if (res.nuevas || res.actualizadas) await marcarCambio();
   render();
@@ -1671,7 +1755,7 @@ function exportarExcel() {
     fecha_lanzamiento: c.fecha_lanzamiento, fecha_cierre: c.fecha_cierre, anio: anioDe(c), mes_numero: mesDe(c), mes_nombre: mesDe(c) ? MESES[mesDe(c) - 1] : '',
     identificador_campana: c.identificador_campana, nombre_campana: c.nombre_campana, departamentos: (c.departamentos || []).join(', '), formatos: (c.formatos || []).join(', '),
     conversaciones_obtenidas: c.conversaciones_obtenidas, costo_por_conversacion_usd: costoConv(c) != null ? Math.round(costoConv(c) * 10000) / 10000 : null, importe_gastado_usd: c.importe_gastado_usd, presupuesto_campana_usd: c.presupuesto_campana_usd,
-    cpu_obtenidos: c.cpu_obtenidos, cpu_obtenidos_ads: c.cpu_obtenidos_ads, tickets_recibidos: c.tickets_recibidos, tickets_concretados: c.tickets_concretados, cambios_realizados: c.cambios_realizados,
+    cpu_obtenidos: c.cpu_obtenidos, cpu_obtenidos_ads: c.cpu_obtenidos_ads, bpu_obtenidos: c.bpu_obtenidos ?? null, bpu_obtenidos_ads: c.bpu_obtenidos_ads ?? null, tickets_recibidos: c.tickets_recibidos, tickets_concretados: c.tickets_concretados, cambios_realizados: c.cambios_realizados,
     categoria_repuestos: c.categoria_repuestos, formato_anuncio: c.formato_anuncio, categoria_servicios: c.categoria_servicios, incentivos: c.incentivos, observaciones: c.observaciones,
     unidades_vendidas: unidades(c), unidades_por_ads: unidadesAds(c), ingresos_usd: tieneMontos(c) ? ingresos(c) : null, roas: roas(ingresos(c), c.importe_gastado_usd) != null ? Math.round(roas(ingresos(c), c.importe_gastado_usd) * 100) / 100 : null,
     resumen_ventas: resumenVentas(c),
@@ -1690,7 +1774,8 @@ function exportarExcel() {
   ];
   const wb = XLSX.utils.book_new();
   const add = (rows, name, empty) => XLSX.utils.book_append_sheet(wb, rows.length ? XLSX.utils.json_to_sheet(rows) : XLSX.utils.aoa_to_sheet([empty]), name);
-  add(hCamp, 'Campañas', ['registro_id']); add(hVeh, 'Ventas', ['venta_id']); add(hAds, 'Formatos', ['formato_id']); add(hEv, 'Eventos', ['evento_id']); add(hCat, 'Catálogos', ['catalogo', 'valor']);
+  const hMetas = Object.entries(S.metas).flatMap(([anio, pc]) => Object.entries(pc).map(([conc, m]) => ({ anio: Number(anio), concesionario: conc, meta_nuevos: m.nuevos ?? null, meta_usados: m.usados ?? null, nuevos_por_ads: unidadesMeta(conc, Number(anio), 12, 'Vehículo nuevo'), usados_por_ads: unidadesMeta(conc, Number(anio), 12, 'Vehículo usado') })));
+  add(hCamp, 'Campañas', ['registro_id']); add(hVeh, 'Ventas', ['venta_id']); add(hAds, 'Formatos', ['formato_id']); add(hEv, 'Eventos', ['evento_id']); add(hMetas, 'Metas', ['anio', 'concesionario']); add(hCat, 'Catálogos', ['catalogo', 'valor']);
   XLSX.writeFile(wb, `campanas_${toIso(new Date())}.xlsx`);
   toast('Excel exportado');
 }
@@ -1888,6 +1973,516 @@ async function guardarInfo() {
 }
 
 /* ============================================================
+   Evaluación de métricas (reporte en slides)
+   ============================================================ */
+const SLIDE_W = 1280, SLIDE_H = 720;
+const pct = x => (x == null || !isFinite(x)) ? '—' : Math.round(x * 100) + '%';
+const fmtNum = x => Number(x).toLocaleString('en-US', { maximumFractionDigits: 1 });
+const listaY = a => a.length <= 1 ? (a[0] || '') : a.slice(0, -1).join(', ') + ' y ' + a[a.length - 1];
+
+function repFiltros() {
+  if (!S.rep) {
+    let g = {};
+    try { g = JSON.parse(localStorage.getItem('repFiltros') || '{}'); } catch { }
+    const hoy = new Date();
+    const anio = Number(g.anio) || Number(S.f.anio);
+    const mes = hoy.getFullYear() === anio ? hoy.getMonth() + 1 : 1;
+    S.rep = { anio, desde: Number(g.desde) || mes, hasta: Number(g.hasta) || mes, conc: g.conc || 'Todos', dep: g.dep || 'Todos', page: 0 };
+  }
+  return S.rep;
+}
+function guardarRepFiltros() {
+  try { const { anio, desde, hasta, conc, dep } = S.rep; localStorage.setItem('repFiltros', JSON.stringify({ anio, desde, hasta, conc, dep })); } catch { }
+}
+const periodoKey = R => `${R.anio}-${pad(R.desde)}_${R.anio}-${pad(R.hasta)}`;
+function periodoTxt(R) {
+  if (R.desde === 1 && R.hasta === 12) return `Año ${R.anio}`;
+  if (R.desde === R.hasta) return `${MESES[R.desde - 1]} ${R.anio}`;
+  return `${MESES[R.desde - 1]} – ${MESES[R.hasta - 1]} ${R.anio}`;
+}
+// El período anterior de la misma duración (para comparar)
+function periodoAnterior(R) {
+  const len = R.hasta - R.desde + 1;
+  let d = R.desde - len, h = R.desde - 1, a = R.anio;
+  if (d < 1) { d += 12; h += 12; a -= 1; }
+  return { anio: a, desde: d, hasta: h, conc: R.conc, dep: R.dep };
+}
+function campanasPeriodo(R, conc) {
+  return S.campanas.filter(c => anioDe(c) === R.anio && mesDe(c) >= R.desde && mesDe(c) <= R.hasta &&
+    (!conc || c.concesionario === conc) && (R.dep === 'Todos' || (c.departamentos || []).includes(R.dep)))
+    .sort((a, b) => (a.fecha_lanzamiento || '').localeCompare(b.fecha_lanzamiento || ''));
+}
+const concesReporte = R => S.cat.concesionarios.filter(c => R.conc === 'Todos' || c.nombre === R.conc);
+
+function statsConc(R, conc) {
+  const cs = campanasPeriodo(R, conc);
+  const ventas = cs.flatMap(c => c.ventas || []);
+  const cat = (...k) => ventas.filter(v => k.includes(v.categoria));
+  const cant = l => sum(l, v => v.cantidad), ads = l => l.filter(v => v.vendido_por_ads === 'Si');
+  const s = {
+    cs, n: cs.length,
+    inv: sum(cs, c => c.importe_gastado_usd), pres: sum(cs, c => c.presupuesto_campana_usd), conv: sum(cs, c => c.conversaciones_obtenidas),
+    nuevos: cant(cat('Vehículo nuevo')), nuevosAds: cant(ads(cat('Vehículo nuevo'))), ingNuevos: sum(cat('Vehículo nuevo'), v => v.monto), montoNuevos: cat('Vehículo nuevo').some(v => v.monto != null),
+    usados: cant(cat('Vehículo usado')), usadosAds: cant(ads(cat('Vehículo usado'))), ingUsados: sum(cat('Vehículo usado'), v => v.monto), montoUsados: cat('Vehículo usado').some(v => v.monto != null),
+    rep: cant(cat('Repuesto', 'Accesorio')), ingRep: sum(cat('Repuesto', 'Accesorio'), v => v.monto),
+    tkR: sum(cs, c => c.tickets_recibidos), tkC: sum(cs, c => c.tickets_concretados),
+    cpu: sum(cs, c => c.cpu_obtenidos), cpuAds: sum(cs, c => c.cpu_obtenidos_ads),
+    bpu: sum(cs, c => c.bpu_obtenidos), bpuAds: sum(cs, c => c.bpu_obtenidos_ads),
+    ser: cant(cat('Servicio')), lat: cant(cat('Latonería y pintura')),
+    ing: sum(ventas, v => v.monto), hayMontos: ventas.some(v => v.monto != null),
+  };
+  s.cpc = s.conv ? s.inv / s.conv : null;
+  s.roas = roas(s.ing, s.inv);
+  return s;
+}
+
+function slidesReporte(R) {
+  const L = [{ tipo: 'portada', titulo: 'Portada' }];
+  for (const cc of concesReporte(R)) {
+    L.push({ tipo: 'ventas', conc: cc.nombre, titulo: `${cc.nombre} · Ventas del período` });
+    for (const c of campanasPeriodo(R, cc.nombre)) L.push({ tipo: 'cvc', conc: cc.nombre, camp: c.id, titulo: `${cc.nombre} · ${c.nombre_campana}` });
+    L.push({ tipo: 'recom', conc: cc.nombre, titulo: `${cc.nombre} · Recomendaciones` });
+  }
+  return L;
+}
+
+/* ---------- Texto libre con viñetas y **negritas** ---------- */
+function fmtTexto(t) {
+  const lineas = String(t || '').split('\n');
+  let out = '', lista = false;
+  const inline = l => esc(l).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>');
+  for (const raw of lineas) {
+    const l = raw.trim();
+    const m = l.match(/^([-•*]|\d+[.)])\s+(.*)$/);
+    if (m) { if (!lista) { out += '<ul>'; lista = true; } out += `<li>${inline(m[2])}</li>`; continue; }
+    if (lista) { out += '</ul>'; lista = false; }
+    if (l) out += `<p>${inline(l)}</p>`;
+  }
+  if (lista) out += '</ul>';
+  return out;
+}
+
+/* ---------- Slides ---------- */
+function slideMarco(contenido, { acc = 'var(--ink)', titulo = '', sub = '', i, N, R, extraCls = '' }) {
+  return `<div class="slide ${extraCls}" style="--acc:${acc}">
+    ${titulo ? `<header class="sl-head"><h2 class="sl-title">${titulo}</h2>${sub ? `<p class="sl-sub">${sub}</p>` : ''}</header>` : ''}
+    <div class="sl-body fit-box"><div class="fit">${contenido}</div></div>
+    <footer class="sl-foot"><span>Evaluación de campañas · ${esc(periodoTxt(R))}${R.dep !== 'Todos' ? ' · ' + esc(R.dep) : ''}</span><span>${i + 1} / ${N}</span></footer>
+  </div>`;
+}
+
+function slidePortada(R, i, N) {
+  const cc = concesReporte(R);
+  const tot = cc.map(c => statsConc(R, c.nombre));
+  const inv = sum(tot, s => s.inv), conv = sum(tot, s => s.conv), ing = sum(tot, s => s.ing), n = sum(tot, s => s.n);
+  const cards = cc.map((c, k) => { const s = tot[k];
+    return `<div class="pt-conc" style="--acc:${esc(c.color)}">
+      <div class="pt-conc-h"><span class="pt-ab">${esc(c.abrev || '')}</span><b>${esc(c.nombre)}</b></div>
+      ${s.n ? `<ul>${s.cs.slice(0, 5).map(x => `<li>${esc(x.nombre_campana)}</li>`).join('')}${s.n > 5 ? `<li class="muted">y ${s.n - 5} más</li>` : ''}</ul>` : '<p class="muted">Sin campañas en el período</p>'}
+      <div class="pt-mini"><span>${usd(s.inv)}</span><span>${int(s.conv)} conv.</span></div></div>`; }).join('');
+  const body = `<div class="pt">
+    <div class="pt-hero"><p class="pt-kicker">Evaluación de campañas</p><h1 class="pt-title">${esc(periodoTxt(R))}</h1>
+      <p class="pt-meta">${R.conc === 'Todos' ? 'Todos los concesionarios' : esc(R.conc)}${R.dep !== 'Todos' ? ' · Departamento ' + esc(R.dep) : ''} · Meta Ads</p></div>
+    <div class="pt-totals">
+      <div><span>Campañas</span><b>${int(n)}</b></div><div><span>Inversión</span><b>${usd(inv)}</b></div>
+      <div><span>Conversaciones</span><b>${int(conv)}</b></div><div><span>Costo por conversación</span><b>${conv ? usd(inv / conv) : '—'}</b></div>
+      <div class="dark"><span>ROAS</span><b>${fmtRoas(roas(ing, inv))}</b></div></div>
+    <div class="pt-concs" style="--n:${Math.min(cc.length, 4)}">${cards}</div></div>`;
+  return slideMarco(body, { i, N, R, extraCls: 'sl-portada' });
+}
+
+function slideVentas(R, conc, i, N) {
+  const ci = concInfo(conc), s = statsConc(R, conc), lat = tieneLat(conc);
+  const m = metaDe(conc, R.anio);
+  const nMeta = unidadesMeta(conc, R.anio, R.hasta, 'Vehículo nuevo'), uMeta = unidadesMeta(conc, R.anio, R.hasta, 'Vehículo usado');
+  const card = (num, unidad, titulo, sub = '', cls = '') => `<div class="vc ${cls}"><div class="vc-top"><span class="vc-num">${int(num)}</span><span class="vc-unit">${unidad}</span></div><div class="vc-title">${titulo}</div>${sub ? `<div class="vc-sub">${sub}</div>` : ''}</div>`;
+  const repNum = s.rep || s.tkC;
+  const serNum = s.cpu || s.ser, latNum = s.bpu || s.lat;
+  const cards = `
+    ${card(s.nuevos, 'unidades', 'Vehículos nuevos', `Ingresos aprox.: ${s.montoNuevos ? usd(s.ingNuevos) : '—'}${s.nuevosAds ? `<br>Por Ads: ${int(s.nuevosAds)}` : ''}`)}
+    ${card(s.usados, 'unidades', 'Vehículos usados', `Ingresos aprox.: ${s.montoUsados ? usd(s.ingUsados) : '—'}${s.usadosAds ? `<br>Por Ads: ${int(s.usadosAds)}` : ''}`)}
+    ${card(repNum, s.rep || !s.tkC ? 'ventas' : 'tickets', 'Repuestos', s.tkR ? `Tickets: ${int(s.tkC)} de ${int(s.tkR)} concretados` : '')}
+    <div class="vc-pair ${lat ? 'two' : ''}">
+      ${card(serNum, s.cpu || !s.ser ? 'CPU’s' : 'ventas', 'Servicios', s.cpuAds ? `Por Ads: ${int(s.cpuAds)}` : '', 'sm')}
+      ${lat ? card(latNum, s.bpu || !s.lat ? 'BPU’s' : 'ventas', 'Latonería', s.bpuAds ? `Por Ads: ${int(s.bpuAds)}` : '', 'sm') : ''}
+    </div>
+    <div class="vc dark vc-roas"><div class="vc-kicker">ROAS del período</div><div class="vc-roasv">${fmtRoas(s.roas)}</div>
+      <div class="vc-sub">${s.roas != null ? 'Generados por cada $1 invertido' : 'Carga montos en las ventas para calcularlo'}</div>
+      <div class="vc-lines"><p>Inversión total: <b>${usd(s.inv)}</b></p><p>Ingresos totales: <b>${s.hayMontos ? usd(s.ing) : '—'}</b></p><p>Conversaciones: <b>${int(s.conv)}</b> · Costo/conv.: <b>${s.cpc != null ? usd(s.cpc) : '—'}</b></p></div></div>`;
+  const body = `<div class="sl-ventas">${cards}</div>
+    <div class="sl-metas"><div class="sl-metas-h">Avance contra la meta anual · vendidos por Ads, enero – ${MESES[R.hasta - 1].toLowerCase()}</div>
+      <div class="sl-metas-g">${barraMeta(nMeta, m.nuevos, 'Nuevos')}${barraMeta(uMeta, m.usados, 'Usados')}</div></div>`;
+  return slideMarco(body, { acc: ci.color, titulo: `${esc(conc)}: <b>Ventas del período</b>`, sub: `Ventas atribuidas a campañas digitales · ${esc(periodoTxt(R))}`, i, N, R });
+}
+
+function slideCvc(R, conc, campId, i, N) {
+  const c = S.campanas.find(x => x.id === campId), ci = concInfo(conc);
+  const deps = (c.departamentos || []).join('-') || 'Campaña';
+  const ads = c.anuncios || [];
+  const { mejor, barato } = rankingAnuncios(c);
+  let body;
+  if (!ads.length) {
+    const img = (c.principal || [])[0];
+    body = `<div class="cvc-empty">${img ? `<div class="cvc-hero"><img data-img="${img}" alt=""></div>` : ''}
+      <div class="cvc-kpis">
+        <div><span>Inversión</span><b>${usd(c.importe_gastado_usd)}</b></div><div><span>Conversaciones</span><b>${int(c.conversaciones_obtenidas)}</b></div>
+        <div><span>Costo por conversación</span><b>${costoConv(c) != null ? usd(costoConv(c)) : '—'}</b></div><div><span>Presupuesto</span><b>${usd(c.presupuesto_campana_usd)}</b></div>
+        <p class="hint">Esta campaña no tiene formatos del anuncio cargados. Agrégalos en la campaña para ver la comparación de costo vs. conversión.</p></div></div>`;
+  } else {
+    const cards = ads.map((a, k) => {
+      const cls = k === mejor ? 'best' : k === barato ? 'cheap' : '';
+      const flag = k === mejor ? '<span class="ad-flag">★ Mejor formato</span>' : k === barato ? '<span class="ad-flag">Menor costo</span>' : '';
+      return `<div class="ad-card ${cls}">${flag}${a.imagenes.length ? `<div class="ad-img"><img data-img="${a.imagenes[0]}" alt="">${a.imagenes.length > 1 ? `<span class="ad-count">${a.imagenes.length} imágenes</span>` : ''}</div>` : '<div class="ad-img empty-img">Sin imagen</div>'}
+        <div class="ad-body"><div class="ad-name">${esc(nombreAnuncio(a, k))}</div><span class="tag outline">${esc(a.formato)}</span></div></div>`;
+    }).join('');
+    const ti = sum(ads, a => a.inversion), tc = sum(ads, a => a.conversaciones);
+    const tabla = `<table class="cvc sl-table"><thead><tr><th>Formato</th><th class="num">Inversión</th><th class="num">Costo/conv.</th><th class="num">Conversaciones</th></tr></thead><tbody>
+      ${ads.map((a, k) => `<tr class="${k === mejor ? 'best-row' : ''}"><td><span class="cvc-name">${a.imagenes.length ? `<img data-img="${a.imagenes[0]}" alt="">` : '<span class="cvc-noimg"></span>'}<span>${k === mejor ? '★ ' : ''}${esc(nombreAnuncio(a, k))}<small>${esc(a.formato)}</small></span></span></td>
+        <td class="num">${a.inversion != null ? usd(a.inversion) : '—'}</td><td class="num">${costoAnuncio(a) != null ? usd(costoAnuncio(a)) : '—'}</td><td class="num">${a.conversaciones != null ? int(a.conversaciones) : '—'}</td></tr>`).join('')}
+      </tbody><tfoot><tr><td>Total</td><td class="num">${usd(ti)}</td><td class="num">${tc ? usd(ti / tc) : '—'}</td><td class="num">${int(tc)}</td></tr></tfoot></table>`;
+    body = `<div class="cvc-cards" style="--n:${Math.min(ads.length, 5)}">${cards}</div>${tabla}`;
+  }
+  const vs = c.ventas || [];
+  if (vs.length) {
+    const grupos = CATEGORIAS_VENTA.map(k => ({ k, items: vs.filter(v => v.categoria === k.v) })).filter(g => g.items.length);
+    body += `<div class="cvc-ventas"><span class="muted">Ventas de la campaña:</span>${grupos.map(g => `<span class="venta-chip"><b>${int(sum(g.items, v => v.cantidad))}</b>${esc(g.k.pl)}</span>`).join('')}
+      <span class="muted small">${esc(vs.map(v => v.descripcion).filter(Boolean).slice(0, 6).join(' · '))}</span></div>`;
+  }
+  return slideMarco(body, { acc: ci.color, titulo: `${esc(deps)}: <b>Costo vs. conversión</b>`, sub: `${esc(c.nombre_campana)} · ${esc(conc)} · ${fmtDate(c.fecha_lanzamiento)} – ${fmtDate(c.fecha_cierre)}`, i, N, R });
+}
+
+function slideRecom(R, conc, i, N) {
+  const ci = concInfo(conc), r = (S.reportes[periodoKey(R)] || {})[conc] || {};
+  const vacio = '<p class="q-empty">Sin texto todavía. Usa “Editar recomendaciones”.</p>';
+  const q = (ico, titulo, html) => `<section class="q"><h3 class="q-h"><span class="q-ico">${ico}</span>${titulo}</h3><div class="q-body fit-box"><div class="fit q-text">${html}</div></div></section>`;
+  const feed = (r.feed || []);
+  const feedHtml = feed.length ? `<div class="q-feed n${Math.min(feed.length, 4)}">${feed.slice(0, 6).map(id => `<img data-img="${id}" alt="Captura del feed">`).join('')}</div>` : '<p class="q-empty">Sin captura del feed.</p>';
+  const body = `<div class="sl-recom" data-rep-edit="${esc(conc)}" title="Clic para editar">
+    ${q('✦', 'Resumen ejecutivo', r.resumen ? fmtTexto(r.resumen) : vacio)}
+    ${q('➜', 'Recomendaciones de contenido', r.contenido ? fmtTexto(r.contenido) : vacio)}
+    <section class="q q-feed-box"><h3 class="q-h"><span class="q-ico">▦</span>Feed</h3><div class="q-body">${feedHtml}</div></section>
+    ${q('✎', 'Recomendaciones de diseño', r.diseno ? fmtTexto(r.diseno) : vacio)}
+  </div>`;
+  return slideMarco(body, { acc: ci.color, titulo: `${esc(conc)}: <b>Recomendaciones</b>`, sub: esc(periodoTxt(R)), i, N, R });
+}
+
+function htmlSlide(sl, i, N, R) {
+  if (sl.tipo === 'portada') return slidePortada(R, i, N);
+  if (sl.tipo === 'ventas') return slideVentas(R, sl.conc, i, N);
+  if (sl.tipo === 'cvc') return slideCvc(R, sl.conc, sl.camp, i, N);
+  return slideRecom(R, sl.conc, i, N);
+}
+
+/* ---------- Escalado y ajuste de contenido ---------- */
+function escalarSlide(vp) {
+  const sl = vp?.querySelector('.slide'); if (!sl) return;
+  const cw = vp.clientWidth, ch = vp.clientHeight;
+  const s = Math.min(cw / SLIDE_W, ch / SLIDE_H);
+  sl.style.transform = `translate(${(cw - SLIDE_W * s) / 2}px, ${(ch - SLIDE_H * s) / 2}px) scale(${s})`;
+}
+// Si el contenido no cabe, se reduce proporcionalmente para que nunca se corte
+function ajustarSlide(sl) {
+  for (const el of $$('.fit', sl)) {
+    el.style.transform = ''; el.style.width = '';
+    const box = el.parentElement, avail = box.clientHeight;
+    if (!avail) continue;
+    // offsetHeight no incluye la escala: se recalcula con el ancho ampliado hasta que el contenido cabe
+    let s = 1;
+    box.classList.remove('cortado');
+    for (let k = 0; k < 6 && el.offsetHeight * s > avail + 1; k++) {
+      s = Math.max(.6, avail / el.offsetHeight);
+      el.style.width = `${100 / s}%`;
+      el.style.transform = `scale(${s})`;
+    }
+    // Si ni reducido cabe, se marca para que se note que falta texto
+    if (el.offsetHeight * s > avail + 1) box.classList.add('cortado');
+  }
+}
+async function esperarImgs(root) {
+  await hydrateImgs(root);
+  await Promise.all($$('img', root).map(im => im.complete ? null : new Promise(r => { im.onload = im.onerror = r; })));
+}
+
+/* ---------- Vista ---------- */
+let RO_REP = null;
+function renderReporte() {
+  const R = repFiltros();
+  const L = slidesReporte(R);
+  R.page = Math.max(0, Math.min(R.page, L.length - 1));
+  const meses = MESES.map((m, i) => ({ v: i + 1, l: m }));
+  $('#view').innerHTML = `
+  <div class="page-head">
+    <div><h1>Evaluación de <b>métricas</b></h1>
+    <p class="lead">Slides generados con los datos cargados. Elige el período (un mes, varios o el año completo) y preséntalos a pantalla completa.</p></div>
+    <div class="filters">
+      <label>Año<select data-rf="anio">${opts(aniosDisponibles(), R.anio, false)}</select></label>
+      <label>Desde<select data-rf="desde">${opts(meses, R.desde, false)}</select></label>
+      <label>Hasta<select data-rf="hasta">${opts(meses, R.hasta, false)}</select></label>
+      <label>Concesionario<select data-rf="conc">${opts(S.cat.concesionarios.map(c => c.nombre), R.conc)}</select></label>
+      <label>Departamento<select data-rf="dep">${opts(S.cat.departamentos.map(d => d.codigo), R.dep)}</select></label>
+    </div>
+  </div>
+  <div class="rep-bar">
+    <div class="btn-row"><button class="btn sm" data-act="rep-anio">Año completo</button><button class="btn sm" data-act="rep-mes">Solo el último mes</button></div>
+    <div class="btn-row"><button class="btn sm" data-act="rep-copy" title="Copia un resumen de los datos para pegarlo en una conversación con Claude">Copiar datos del reporte</button><button class="btn sm" data-act="rep-print">Imprimir / PDF</button></div>
+  </div>
+  <div class="rep-stage" id="repStage">
+    <div class="rep-viewport" id="repVp"></div>
+    <div class="rep-nav" id="repNav"></div>
+  </div>`;
+  if (RO_REP) RO_REP.disconnect();
+  RO_REP = new ResizeObserver(() => escalarSlide($('#repVp')));
+  RO_REP.observe($('#repVp'));
+  renderSlideActual();
+}
+async function renderSlideActual() {
+  const R = repFiltros(), L = slidesReporte(R), vp = $('#repVp'); if (!vp) return;
+  R.page = Math.max(0, Math.min(R.page, L.length - 1));
+  const sl = L[R.page];
+  vp.innerHTML = htmlSlide(sl, R.page, L.length, R);
+  $('#repNav').innerHTML = `
+    <button class="btn icon" data-rep-step="-1" aria-label="Slide anterior" ${R.page === 0 ? 'disabled' : ''}>‹</button>
+    <span class="rep-page">Página <b>${R.page + 1}</b> de ${L.length}</span>
+    <button class="btn icon" data-rep-step="1" aria-label="Slide siguiente" ${R.page === L.length - 1 ? 'disabled' : ''}>›</button>
+    <select class="w-sel rep-goto" data-rep-goto aria-label="Ir al slide">${L.map((x, k) => `<option value="${k}" ${k === R.page ? 'selected' : ''}>${k + 1}. ${esc(x.titulo)}</option>`).join('')}</select>
+    <span class="rep-spacer"></span>
+    ${sl.tipo === 'recom' ? `<button class="btn sm primary" data-rep-edit="${esc(sl.conc)}">Editar recomendaciones</button>` : ''}
+    <button class="btn sm" data-act="rep-full">${document.fullscreenElement ? 'Salir de pantalla completa' : 'Pantalla completa'}</button>`;
+  escalarSlide(vp);
+  const el = $('.slide', vp);
+  await esperarImgs(el);
+  ajustarSlide(el);
+}
+function irSlide(n) {
+  const R = repFiltros(), N = slidesReporte(R).length;
+  R.page = Math.max(0, Math.min(n, N - 1));
+  renderSlideActual();
+}
+function pantallaCompleta() {
+  const st = $('#repStage'); if (!st) return;
+  if (document.fullscreenElement) document.exitFullscreen?.();
+  else st.requestFullscreen?.().catch(() => toast('Este navegador no permitió la pantalla completa.', 'error'));
+}
+document.addEventListener('fullscreenchange', () => { if (S.view === 'reporte') renderSlideActual(); });
+
+async function imprimirReporte() {
+  const R = repFiltros(), L = slidesReporte(R);
+  $('#printDeck')?.remove();
+  const deck = document.createElement('div');
+  deck.id = 'printDeck';
+  deck.innerHTML = L.map((sl, i) => htmlSlide(sl, i, L.length, R)).join('');
+  document.body.appendChild(deck);
+  toast('Preparando el PDF…');
+  await esperarImgs(deck);
+  $$('.slide', deck).forEach(ajustarSlide);
+  const limpiar = () => { deck.remove(); removeEventListener('afterprint', limpiar); };
+  addEventListener('afterprint', limpiar);
+  window.print();
+}
+
+/* ---------- Edición de recomendaciones (por concesionario y período) ---------- */
+let RE = null;
+const SECCIONES_REP = [['resumen', 'Resumen ejecutivo'], ['contenido', 'Recomendaciones de contenido'], ['diseno', 'Recomendaciones de diseño']];
+function nombreFotoFeed(pk, conc, ii) { return `FEED_${abrevDe(conc)}_${pk}_${pad(ii + 1)}.jpg`; }
+function abrirEditorReporte(conc) {
+  const R = repFiltros(), pk = periodoKey(R), cur = (S.reportes[pk] || {})[conc] || {};
+  RE = { pk, conc, resumen: cur.resumen || '', contenido: cur.contenido || '', diseno: cur.diseno || '', feed: [...(cur.feed || [])], sug: sugerencias(R, conc) };
+  origImgs = [...RE.feed]; activeDrop = null;
+  const m = $('#modal');
+  m.dataset.kind = 'rep';
+  m.innerHTML = `
+  <div class="modal-head"><h2 style="margin:0">Recomendaciones · ${esc(conc)} · ${esc(periodoTxt(R))}</h2><button class="btn ghost" data-cancel>Cancelar</button></div>
+  <div class="modal-body">
+    <p class="hint" style="margin:0 0 12px">Escribe con tus palabras. Las líneas que empiezan con “-” o “•” se muestran como viñetas y el texto entre **dobles asteriscos** sale en negrita. Las sugerencias automáticas se calculan con los datos del período: insértalas y edítalas a tu gusto.</p>
+    ${SECCIONES_REP.slice(0, 2).map(([k, t]) => seccionEditor(k, t)).join('')}
+    <fieldset><legend>Feed</legend><p class="hint" style="margin:0 0 10px">Pega aquí la captura del feed (Ctrl+V), suéltala o usa “Elegir archivo”. Puedes agregar hasta 6.</p><div id="feedBox"></div></fieldset>
+    ${seccionEditor(...SECCIONES_REP[2])}
+  </div>
+  <div class="modal-foot"><button class="btn sm" data-act="rep-copy-conc" data-conc="${esc(conc)}">Copiar datos de ${esc(conc)}</button>
+    <div class="btn-row"><button class="btn" data-cancel>Cancelar</button><button class="btn primary" data-save-rep>Guardar</button></div></div>`;
+  renderFeedEdit();
+  m.showModal();
+  m.scrollTop = 0;
+}
+function seccionEditor(k, titulo) {
+  const lista = RE.sug[k] || [];
+  return `<fieldset><legend>${titulo}</legend>
+    <textarea class="inp rep-ta" rows="7" data-re="${k}">${esc(RE[k])}</textarea>
+    <div class="rep-count" data-count="${k}">${contadorTxt(RE[k])}</div>
+    ${lista.length ? `<div class="sug"><div class="sug-h"><span>Sugerencias automáticas</span><button class="btn sm ghost" data-sug-all="${k}">Insertar todas</button></div>
+      <ul>${lista.map((t, i) => `<li><span>${esc(t).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>')}</span><button class="btn sm" data-sug="${k}|${i}">Insertar</button></li>`).join('')}</ul></div>` : ''}
+  </fieldset>`;
+}
+const MAX_CUADRANTE = 650;
+function contadorTxt(t) {
+  const n = String(t || '').trim().length;
+  return n > MAX_CUADRANTE ? `<span class="warn-txt">${n} caracteres · recomendado hasta ${MAX_CUADRANTE}: el texto se verá reducido en el slide</span>` : `${n} / ${MAX_CUADRANTE} caracteres recomendados`;
+}
+function insertarSugerencia(k, texto) {
+  const ta = $(`[data-re="${k}"]`, $('#modal')); if (!ta) return;
+  const linea = k === 'resumen' ? texto : '• ' + texto;
+  ta.value = ta.value.trim() ? ta.value.replace(/\s+$/, '') + '\n' + linea : linea;
+  ta.scrollTop = ta.scrollHeight;
+  const c = $(`[data-count="${k}"]`, $('#modal')); if (c) c.innerHTML = contadorTxt(ta.value);
+}
+function renderFeedEdit() {
+  const box = $('#feedBox'); if (!box) return;
+  box.innerHTML = `<div class="drop ${activeDrop === 'feed' ? 'active' : ''}" tabindex="0" data-drop="feed">
+    ${RE.feed.map((id, i) => `<div class="thumb big"><img data-img="${id}" alt=""><button class="rm" data-rm-feed="${i}" aria-label="Quitar captura">×</button></div>`).join('')}
+    <span class="drop-msg">${RE.feed.length ? 'Pega o suelta otra captura' : 'Haz clic aquí y pega la captura (Ctrl+V)'} · <button class="btn sm ghost" data-pick>Elegir archivo</button></span></div>`;
+  hydrateImgs(box);
+}
+async function guardarReporte() {
+  const m = $('#modal');
+  const r = { feed: RE.feed.slice(0, 6), updatedAt: nowIso() };
+  for (const [k] of SECCIONES_REP) r[k] = ($(`[data-re="${k}"]`, m)?.value || '').trim();
+  for (const id of r.feed) if (pendingImgs.has(id)) await DB.put('imagenes', { id, blob: pendingImgs.get(id), creada: nowIso() });
+  await borrarImagenes(origImgs.filter(id => !r.feed.includes(id)));
+  pendingImgs.clear();
+  S.reportes[RE.pk] ||= {};
+  S.reportes[RE.pk][RE.conc] = r;
+  await kvSet('reportes', S.reportes);
+  await marcarCambio();
+  cerrarModal(false);
+  renderSlideActual();
+  toast('Recomendaciones guardadas');
+}
+
+/* ---------- Sugerencias automáticas (reglas sobre los datos del período) ---------- */
+function agruparFormatos(cs) {
+  const g = {};
+  for (const c of cs) {
+    const r = rankingAnuncios(c);
+    (c.anuncios || []).forEach((a, k) => {
+      const f = a.formato || 'Sin formato';
+      g[f] ||= { inv: 0, conv: 0, piezas: 0, gana: 0, sinImg: 0 };
+      g[f].inv += Number(a.inversion) || 0; g[f].conv += Number(a.conversaciones) || 0; g[f].piezas++;
+      if (r.mejor === k) g[f].gana++;
+      if (!a.imagenes.length) g[f].sinImg++;
+    });
+  }
+  return g;
+}
+function sugerencias(R, conc) {
+  const s = statsConc(R, conc), P = periodoAnterior(R), p = statsConc(P, conc);
+  const per = periodoTxt(R), perP = periodoTxt(P);
+  const out = { resumen: [], contenido: [], diseno: [] };
+  if (!s.n) {
+    out.resumen.push(`Durante ${per} no hubo campañas activas de ${conc}${R.dep !== 'Todos' ? ' en ' + R.dep : ''}.`);
+    return out;
+  }
+  // ----- Resumen ejecutivo
+  out.resumen.push(`Durante ${per}, ${conc} tuvo ${s.n} ${s.n === 1 ? 'campaña activa' : 'campañas activas'} con una inversión de ${usd(s.inv)}, que generaron ${int(s.conv)} conversaciones a un costo promedio de ${s.cpc != null ? usd(s.cpc) : '—'} por conversación.`);
+  if (s.n > 1) {
+    const best = [...s.cs].sort((a, b) => (b.conversaciones_obtenidas || 0) - (a.conversaciones_obtenidas || 0))[0];
+    if (best.conversaciones_obtenidas && s.conv) out.resumen.push(`La campaña “${best.nombre_campana}” fue la de mayor captación: ${int(best.conversaciones_obtenidas)} conversaciones (${pct(best.conversaciones_obtenidas / s.conv)} del total) a ${usd(costoConv(best))} cada una.`);
+  }
+  for (const c of s.cs) {
+    const r = rankingAnuncios(c);
+    if (r.mejor != null) { const a = c.anuncios[r.mejor]; out.resumen.push(`En “${c.nombre_campana}”, el anuncio ${nombreAnuncio(a, r.mejor)} (${a.formato}) fue el de mejor rendimiento, con ${int(a.conversaciones)} conversaciones a ${costoAnuncio(a) != null ? usd(costoAnuncio(a)) : '—'} cada una.`); }
+  }
+  if (p.n && s.cpc != null && p.cpc) {
+    const d = (s.cpc - p.cpc) / p.cpc;
+    if (Math.abs(d) >= .1) out.resumen.push(`El costo por conversación ${d < 0 ? 'bajó' : 'subió'} ${pct(Math.abs(d))} frente a ${perP} (de ${usd(p.cpc)} a ${usd(s.cpc)}).`);
+  }
+  if (p.n && p.conv) {
+    const d = (s.conv - p.conv) / p.conv;
+    if (Math.abs(d) >= .15) out.resumen.push(`Las conversaciones ${d > 0 ? 'aumentaron' : 'disminuyeron'} ${pct(Math.abs(d))} respecto a ${perP} (${int(p.conv)} → ${int(s.conv)}).`);
+  }
+  const vend = [];
+  if (s.nuevos) vend.push(`${int(s.nuevos)} ${s.nuevos === 1 ? 'vehículo nuevo' : 'vehículos nuevos'}`);
+  if (s.usados) vend.push(`${int(s.usados)} ${s.usados === 1 ? 'vehículo usado' : 'vehículos usados'}`);
+  if (s.rep) vend.push(`${int(s.rep)} ventas de repuestos y accesorios`);
+  if (vend.length) out.resumen.push(`Se registraron ${listaY(vend)} atribuidas a las campañas${s.hayMontos ? `, con ingresos aproximados de ${usd(s.ing)} (ROAS de ${fmtRoas(s.roas)} por cada $1 invertido)` : ''}.`);
+  else if (s.conv) out.resumen.push(`No se registraron ventas atribuidas a las campañas, a pesar de las ${int(s.conv)} conversaciones generadas: conviene revisar el seguimiento comercial de esos leads.`);
+  if (s.tkR) out.resumen.push(`En repuestos se recibieron ${int(s.tkR)} tickets y se concretaron ${int(s.tkC)} (${pct(s.tkC / s.tkR)} de cierre).`);
+  const convRep = sum(s.cs.filter(c => (c.departamentos || []).some(d => d === 'REP' || d === 'ACC')), c => c.conversaciones_obtenidas);
+  if (convRep >= 50 && !s.rep && !s.tkC) out.resumen.push(`Las campañas de repuestos generaron ${int(convRep)} conversaciones, pero no hay ventas ni tickets concretados registrados: es prioridad revisar los tiempos de respuesta y el cierre.`);
+  if (s.cpu) out.resumen.push(`Se obtuvieron ${int(s.cpu)} CPU de servicio${s.cpuAds ? `, ${int(s.cpuAds)} de ellos por Ads` : ''}.`);
+  if (s.bpu) out.resumen.push(`Latonería y pintura obtuvo ${int(s.bpu)} BPU${s.bpuAds ? `, ${int(s.bpuAds)} por Ads` : ''}.`);
+  if (s.pres && s.inv / s.pres < .8) out.resumen.push(`Se ejecutó el ${pct(s.inv / s.pres)} del presupuesto asignado (${usd(s.inv)} de ${usd(s.pres)}).`);
+  const m = metaDe(conc, R.anio);
+  for (const [k, cat, lbl] of [['nuevos', 'Vehículo nuevo', 'nuevos'], ['usados', 'Vehículo usado', 'usados']]) {
+    if (!m[k]) continue;
+    const v = unidadesMeta(conc, R.anio, R.hasta, cat), resta = 12 - R.hasta, falta = m[k] - v;
+    out.resumen.push(falta <= 0 ? `La meta anual de vehículos ${lbl} ya se cumplió: ${int(v)} de ${int(m[k])} vendidos por Ads.`
+      : `Avance de la meta anual de ${lbl}: ${int(v)} de ${int(m[k])} vendidos por Ads (${pct(v / m[k])})${resta ? `; hacen falta ${fmtNum(falta / resta)} por mes en los ${resta} meses restantes` : ''}.`);
+  }
+
+  // ----- Contenido (por tipo de formato)
+  const g = agruparFormatos(s.cs);
+  const fs = Object.entries(g).filter(([, x]) => x.conv > 0);
+  const totConv = sum(Object.values(g), x => x.conv), totInv = sum(Object.values(g), x => x.inv);
+  const campsConFormatos = s.cs.filter(c => rankingAnuncios(c).mejor != null).length;
+  if (fs.length) {
+    const [bf, bx] = [...fs].sort((a, b) => b[1].conv - a[1].conv)[0];
+    out.contenido.push(`**${bf}:** concentró ${pct(bx.conv / totConv)} de las conversaciones (${int(bx.conv)}) a ${usd(bx.inv / bx.conv)} cada una${bx.gana > 1 && campsConFormatos ? ` y fue el mejor formato en ${bx.gana} de ${campsConFormatos} campañas` : ''}. Priorizarlo en las próximas campañas.`);
+    const baratos = fs.filter(([, x]) => x.conv >= 5).sort((a, b) => a[1].inv / a[1].conv - b[1].inv / b[1].conv);
+    if (baratos.length && baratos[0][0] !== bf) out.contenido.push(`**${baratos[0][0]}:** tuvo el menor costo por conversación (${usd(baratos[0][1].inv / baratos[0][1].conv)}); sirve para ampliar el alcance con poco presupuesto.`);
+    const prom = totConv ? totInv / totConv : null;
+    for (const [f, x] of fs) if (prom && x.inv >= 5 && x.inv / x.conv > prom * 2) out.contenido.push(`**${f}:** costó ${fmtNum((x.inv / x.conv) / prom)} veces más por conversación que el promedio (${usd(x.inv / x.conv)} frente a ${usd(prom)}). Revisar el creativo o reducir su inversión.`);
+  }
+  const sinConv = s.cs.flatMap(c => (c.anuncios || []).map((a, k) => ({ a, k }))).filter(({ a }) => (Number(a.inversion) || 0) > 0 && !(Number(a.conversaciones) > 0));
+  if (sinConv.length) out.contenido.push(`Los anuncios ${listaY(sinConv.slice(0, 4).map(({ a, k }) => `“${nombreAnuncio(a, k)}”`))} no generaron conversaciones pese a una inversión de ${usd(sum(sinConv, x => x.a.inversion))}: pausarlos o replantear el mensaje.`);
+  const usados = new Set(Object.keys(g));
+  const noProbados = S.cat.formatos.filter(f => !usados.has(f));
+  if (usados.size && noProbados.length) out.contenido.push(noProbados.length === 1 ? `No se probó el formato ${noProbados[0]}; incluirlo en la próxima campaña para comparar resultados.` : `No se probaron los formatos ${listaY(noProbados)}; incluir al menos uno en la próxima campaña para comparar resultados.`);
+  if (!usados.size) out.contenido.push('Carga los formatos del anuncio en cada campaña, con su inversión y conversaciones, para recibir sugerencias de contenido.');
+
+  // ----- Diseño
+  const piezas = s.cs.flatMap(c => c.anuncios || []);
+  const semanas = Math.max(1, (new Date(R.anio, R.hasta, 0) - new Date(R.anio, R.desde - 1, 1)) / 864e5 / 7);
+  if (piezas.length) {
+    out.diseno.push(`**Cantidad de piezas:** ${piezas.length} piezas pagadas en ${s.n} ${s.n === 1 ? 'campaña' : 'campañas'}, cerca de ${fmtNum(piezas.length / semanas)} por semana.`);
+    const [mf, mx] = Object.entries(g).sort((a, b) => b[1].piezas - a[1].piezas)[0];
+    if (piezas.length >= 3 && mx.piezas / piezas.length >= .6) out.diseno.push(`**Variedad de formatos:** el ${pct(mx.piezas / piezas.length)} de las piezas fueron ${mf}; equilibrar el feed con otros formatos.`);
+    const ganador = s.cs.map(c => ({ c, r: rankingAnuncios(c) })).filter(x => x.r.mejor != null)
+      .map(x => ({ a: x.c.anuncios[x.r.mejor], k: x.r.mejor })).sort((a, b) => (b.a.conversaciones || 0) - (a.a.conversaciones || 0))[0];
+    if (ganador) out.diseno.push(`**Referencia visual:** tomar el estilo de “${nombreAnuncio(ganador.a, ganador.k)}” (${ganador.a.formato}), el anuncio con más conversaciones del período, como base para las próximas piezas.`);
+    const sinImg = sum(Object.values(g), x => x.sinImg);
+    if (sinImg) out.diseno.push(`${sinImg} ${sinImg === 1 ? 'pieza no tiene' : 'piezas no tienen'} captura cargada; agrégalas para comparar visualmente qué funcionó.`);
+  }
+  const sinPrincipal = s.cs.filter(c => !(c.principal || []).length).length;
+  if (sinPrincipal) out.diseno.push(`${sinPrincipal} ${sinPrincipal === 1 ? 'campaña no tiene' : 'campañas no tienen'} imagen principal.`);
+  return out;
+}
+
+/* ---------- Datos en texto, para pegarlos en una conversación con Claude ---------- */
+function textoDatos(R, solo) {
+  const L = [`EVALUACIÓN DE CAMPAÑAS META ADS · ${periodoTxt(R)}${R.dep !== 'Todos' ? ' · Departamento ' + R.dep : ''}`, ''];
+  for (const cc of concesReporte(R).filter(c => !solo || c.nombre === solo)) {
+    const s = statsConc(R, cc.nombre), P = periodoAnterior(R), p = statsConc(P, cc.nombre), m = metaDe(cc.nombre, R.anio);
+    L.push(`== ${cc.nombre}${tieneLat(cc.nombre) ? ' (tiene latonería y pintura)' : ''} ==`);
+    L.push(`Campañas: ${s.n} | Inversión: ${usd(s.inv)} | Presupuesto: ${usd(s.pres)} | Conversaciones: ${int(s.conv)} | Costo/conv.: ${s.cpc != null ? usd(s.cpc) : '—'} | Ingresos aprox.: ${s.hayMontos ? usd(s.ing) : '—'} | ROAS: ${fmtRoas(s.roas)}`);
+    L.push(`Ventas: nuevos ${s.nuevos} (${s.nuevosAds} por Ads) · usados ${s.usados} (${s.usadosAds} por Ads) · repuestos/accesorios ${s.rep} · tickets REP ${s.tkC} de ${s.tkR} · CPU ${s.cpu} (${s.cpuAds} por Ads)${tieneLat(cc.nombre) ? ` · BPU ${s.bpu} (${s.bpuAds} por Ads)` : ''}`);
+    if (m.nuevos || m.usados) L.push(`Meta anual (vendidos por Ads, enero–${MESES[R.hasta - 1].toLowerCase()}): nuevos ${unidadesMeta(cc.nombre, R.anio, R.hasta, 'Vehículo nuevo')} de ${m.nuevos ?? '—'} · usados ${unidadesMeta(cc.nombre, R.anio, R.hasta, 'Vehículo usado')} de ${m.usados ?? '—'}`);
+    if (p.n) L.push(`Período anterior (${periodoTxt(P)}): ${p.n} campañas · inversión ${usd(p.inv)} · ${int(p.conv)} conversaciones · costo/conv. ${p.cpc != null ? usd(p.cpc) : '—'}`);
+    for (const c of s.cs) {
+      const r = rankingAnuncios(c);
+      L.push(`- Campaña “${c.nombre_campana}” [${(c.departamentos || []).join(', ')}] ${fmtDate(c.fecha_lanzamiento)}–${fmtDate(c.fecha_cierre)}: inversión ${usd(c.importe_gastado_usd)}, ${int(c.conversaciones_obtenidas)} conversaciones, costo/conv. ${costoConv(c) != null ? usd(costoConv(c)) : '—'}; formatos de campaña: ${(c.formatos || []).join(', ') || '—'}`);
+      (c.anuncios || []).forEach((a, k) => L.push(`    · ${nombreAnuncio(a, k)} [${a.formato}]: inversión ${a.inversion != null ? usd(a.inversion) : '—'}, ${a.conversaciones != null ? int(a.conversaciones) : '—'} conv., costo/conv. ${costoAnuncio(a) != null ? usd(costoAnuncio(a)) : '—'}${k === r.mejor ? ' ★ mejor formato' : k === r.barato ? ' (menor costo)' : ''}`));
+      if ((c.ventas || []).length) L.push(`    Ventas: ${c.ventas.map(v => `${v.cantidad} × ${v.descripcion} (${v.categoria}${v.monto != null ? ', ' + usd(v.monto) : ''}${v.vendido_por_ads === 'Si' ? ', por Ads' : ''})`).join('; ')}`);
+      if (c.observaciones) L.push(`    Observaciones: ${c.observaciones}`);
+      if (c.incentivos) L.push(`    Incentivos: ${c.incentivos}`);
+    }
+    L.push('');
+  }
+  L.push('Con estos datos, redacta para cada concesionario: un resumen ejecutivo, recomendaciones de contenido y recomendaciones de diseño, en el estilo de nuestra evaluación de métricas.');
+  return L.join('\n');
+}
+async function copiarTexto(t) {
+  try { await navigator.clipboard.writeText(t); }
+  catch {
+    const ta = document.createElement('textarea'); ta.value = t; ta.style.position = 'fixed'; ta.style.opacity = '0';
+    document.body.appendChild(ta); ta.select();
+    try { document.execCommand('copy'); } catch { }
+    ta.remove();
+  }
+  toast('Datos copiados. Pégalos en una conversación con Claude para redactar el análisis.');
+}
+
+
+/* ============================================================
    Eventos de la interfaz
    ============================================================ */
 function elegirArchivos(destino) {
@@ -1905,12 +2500,18 @@ function pedirZip(modo) {
 const destinoDeDrop = el => el.dataset.drop;
 
 document.addEventListener('click', async e => {
-  const t = e.target.closest('button, a, [data-drop]');
+  const t = e.target.closest('button, a, [data-drop], [data-rep-edit]');
   if (!t) return;
   const d = t.dataset;
 
   if (d.themeSet) return cambiarTema(d.themeSet);
   if (d.view) return go(d.view);
+  if (d.repStep) return irSlide(repFiltros().page + Number(d.repStep));
+  if (d.repEdit) return abrirEditorReporte(d.repEdit);
+  if (d.saveRep !== undefined) return guardarReporte();
+  if (d.sug) { const [k, i] = d.sug.split('|'); insertarSugerencia(k, RE.sug[k][Number(i)]); t.disabled = true; t.textContent = 'Insertada'; return; }
+  if (d.sugAll) { RE.sug[d.sugAll].forEach(x => insertarSugerencia(d.sugAll, x)); $$(`[data-sug^="${d.sugAll}|"]`).forEach(b => { b.disabled = true; b.textContent = 'Insertada'; }); return; }
+  if (d.rmFeed !== undefined) { e.stopPropagation(); RE.feed.splice(Number(d.rmFeed), 1); return renderFeedEdit(); }
   if (t.matches('a[data-open-camp], button[data-open-camp]')) { e.preventDefault(); return verCampana(d.openCamp); }
   if (t.matches('a[data-open-ev], button[data-open-ev]')) { e.preventDefault(); return verEvento(d.openEv); }
   if (d.day) return abrirDia(d.day);
@@ -1992,6 +2593,12 @@ document.addEventListener('click', async e => {
   const a = d.act;
   if (!a) return;
   if (a === 'guardar-carpeta') return guardarEnCarpeta();
+  if (a === 'rep-full') return pantallaCompleta();
+  if (a === 'rep-print') return imprimirReporte();
+  if (a === 'rep-copy') return copiarTexto(textoDatos(repFiltros()));
+  if (a === 'rep-copy-conc') return copiarTexto(textoDatos(repFiltros(), d.conc));
+  if (a === 'rep-anio') { const R = repFiltros(); R.desde = 1; R.hasta = 12; R.page = 0; guardarRepFiltros(); return renderReporte(); }
+  if (a === 'rep-mes') { const R = repFiltros(); R.desde = R.hasta; R.page = 0; guardarRepFiltros(); return renderReporte(); }
   if (a === 'dash-reset') { if (confirm('¿Volver al diseño original del dashboard? Se mostrarán los widgets ocultos y se restaurarán el orden, los anchos y las gráficas.')) { try { localStorage.removeItem('dashLayout'); } catch { } renderDashboard(); } return; }
   if (a === 'respaldar-ya') return (soportaCarpeta() ? guardarEnCarpeta() : descargarRespaldo());
   if (a === 'elegir-carpeta') return elegirCarpeta();
@@ -2010,6 +2617,23 @@ document.addEventListener('click', async e => {
 
 document.addEventListener('change', e => {
   const t = e.target;
+  if (t.dataset.rf) {
+    const R = repFiltros(), k = t.dataset.rf;
+    R[k] = ['anio', 'desde', 'hasta'].includes(k) ? Number(t.value) : t.value;
+    if (k === 'desde' && R.hasta < R.desde) R.hasta = R.desde;
+    if (k === 'hasta' && R.desde > R.hasta) R.desde = R.hasta;
+    R.page = 0; guardarRepFiltros(); return renderReporte();
+  }
+  if (t.dataset.repGoto !== undefined) return irSlide(Number(t.value));
+  if (t.dataset.meta) {
+    const [anio, conc, campo] = t.dataset.meta.split('|');
+    guardarMeta(Number(anio), conc, campo, t.value).then(ok => {
+      if (!ok) return;
+      const item = t.closest('.meta-item'), m = metaDe(conc, Number(anio));
+      item.querySelector('.meta-bars').innerHTML = barraMeta(unidadesMeta(conc, Number(anio), 12, 'Vehículo nuevo'), m.nuevos, 'Nuevos') + barraMeta(unidadesMeta(conc, Number(anio), 12, 'Vehículo usado'), m.usados, 'Usados');
+    });
+    return;
+  }
   if (t.dataset.wtype || t.dataset.wmetric) {
     const L = cargarDiseno();
     if (t.dataset.wtype) L.type[t.dataset.wtype] = t.value; else L.metric[t.dataset.wmetric] = t.value;
@@ -2047,6 +2671,7 @@ document.addEventListener('input', e => {
     const n = $('[data-f="l.q"]'); n.focus(); n.setSelectionRange(pos, pos);
     return;
   }
+  if (t.dataset.re) { const c = $(`[data-count="${t.dataset.re}"]`, $('#modal')); if (c) c.innerHTML = contadorTxt(t.value); }
   if (t.dataset.vta !== undefined && t.dataset.vk !== 'categoria') F.ventas[Number(t.dataset.vta)][t.dataset.vk] = t.value;
   if (t.dataset.k === 'importe_gastado_usd' || t.dataset.k === 'conversaciones_obtenidas') { actualizarCosto(); if (F) actualizarAnunciosCalc(); }
   if (t.dataset.ad !== undefined && t.dataset.ak !== 'formato') { F.anuncios[Number(t.dataset.ad)][t.dataset.ak] = t.value; actualizarAnunciosCalc(); }
@@ -2082,6 +2707,14 @@ $('#drawerBackdrop').addEventListener('click', closeDrawer);
 document.addEventListener('keydown', e => {
   if ($('#lightbox').open && LB && LB.n > 1 && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) { lightbox(LB.key, (LB.i + (e.key === 'ArrowRight' ? 1 : -1) + LB.n) % LB.n); return; }
   if (e.key === 'Escape' && !$('#drawer').hidden && !$('#modal').open && !$('#lightbox').open) closeDrawer();
+  if (S.view === 'reporte' && !$('#modal').open && !$('#lightbox').open && !e.target.closest?.('input, textarea, select') && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    const R = repFiltros();
+    if (['ArrowRight', 'PageDown', ' '].includes(e.key)) { e.preventDefault(); irSlide(R.page + 1); }
+    else if (['ArrowLeft', 'PageUp'].includes(e.key)) { e.preventDefault(); irSlide(R.page - 1); }
+    else if (e.key === 'Home') { e.preventDefault(); irSlide(0); }
+    else if (e.key === 'End') { e.preventDefault(); irSlide(1e9); }
+    else if (e.key === 'f' || e.key === 'F') pantallaCompleta();
+  }
 });
 
 /* ============================================================
