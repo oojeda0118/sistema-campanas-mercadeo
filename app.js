@@ -13,6 +13,46 @@ const ANIO_INICIO = 2027;
 const PIEZA_A_FORMATO = { IMAGEN: 'Post estático', CARRUSEL: 'Carrusel', VIDEO: 'Reel', VIDEOS: 'Secuencia de formatos' };
 const MAX_IMGS_FORMATO = 20;
 
+// Estado de la información enviada por el asesor o gerente
+const ESTADOS_INFO = [
+  { v: 'completa', l: 'Completa', largo: 'Información completa', c: '#2FB56E' },
+  { v: 'parcial', l: 'Parcial', largo: 'Información parcial', c: '#E9B416' },
+  { v: 'no', l: 'No recibida', largo: 'Información no recibida', c: '#E0533F' },
+];
+const SIN_INFO = { v: '', l: 'Sin registrar', largo: 'Información sin registrar', c: '#B8BDC3' };
+const estInfo = x => ESTADOS_INFO.find(e => e.v === (x?.info_estado || '')) || SIN_INFO;
+const infoDot = x => `<i class="info-dot" style="background:${estInfo(x).c}" title="${estInfo(x).largo}"></i>`;
+function infoBadge(x) {
+  const e = estInfo(x);
+  return `<span class="info-badge" style="--ic:${e.c}"><i></i>${e.largo}${x.info_responsable ? ` · ${esc(x.info_responsable)}` : ''}</span>`;
+}
+// Conteo de estados sobre una lista de campañas y eventos
+function conteoInfo(items) {
+  const r = { completa: 0, parcial: 0, no: 0, '': 0, total: items.length };
+  for (const x of items) r[estInfo(x).v]++;
+  r.registrados = r.completa + r.parcial + r.no;
+  r.pct = r.registrados ? r.completa / r.registrados : null;
+  return r;
+}
+function responsablesInfo(items) {
+  const g = {};
+  for (const x of items) {
+    const k = (x.info_responsable || '').trim() || 'Sin responsable';
+    g[k] ||= { completa: 0, parcial: 0, no: 0, '': 0, n: 0 };
+    g[k][estInfo(x).v]++; g[k].n++;
+  }
+  return Object.entries(g).map(([nombre, x]) => ({ nombre, ...x, pct: (x.completa + x.parcial + x.no) ? x.completa / (x.completa + x.parcial + x.no) : null }))
+    .sort((a, b) => (b.no + b.parcial) - (a.no + a.parcial) || b.n - a.n);
+}
+function historialResponsables() {
+  return [...new Set([...S.campanas, ...S.eventos].map(x => (x.info_responsable || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'es'));
+}
+function canonResponsable(t) {
+  const k = claveTexto(t); if (!k) return '';
+  return historialResponsables().find(v => claveTexto(v) === k) || String(t).trim().replace(/\s+/g, ' ');
+}
+const tituloItem = x => x.nombre_campana ?? x.nombre_evento;
+
 // Categorías de lo vendido en una campaña (fijas, para no llenar el sistema de catálogos)
 const CATEGORIAS_VENTA = [
   { v: 'Vehículo nuevo', pl: 'Vehículos nuevos', dep: 'VEN', veh: true, ph: 'Modelo, ej.: Hilux 4.0' },
@@ -127,7 +167,7 @@ const S = {
   view: 'dashboard',
   f: { anio: Math.max(ANIO_INICIO, new Date().getFullYear()), mes: 'Todos', conc: 'Todos', dep: 'Todos' },
   cal: { anio: null, mes: null },
-  lista: { anio: 'Todos', conc: 'Todos', dep: 'Todos', q: '' },
+  lista: { anio: 'Todos', conc: 'Todos', dep: 'Todos', info: 'Todos', q: '' },
   infoEdit: false,
   metas: {},     // { 2027: { Datoca: { nuevos: 25, usados: 25 } } }
   reportes: {},  // { '2027-07_2027-08': { Datoca: { resumen, contenido, diseno, feed: [ids], updatedAt } } }
@@ -475,12 +515,13 @@ const TIPOS_GRAFICA = { combo: 'Combinado', bar: 'Barras', hbar: 'Barras horizon
 const METRICAS = { inv: ['Inversión USD', usd], conv: ['Conversaciones', int], cpc: ['Costo por conversación', usd], uni: ['Unidades vendidas', int], ing: ['Ingresos aprox. USD', usd] };
 const KPI_IDS = ['camp', 'inv', 'pres', 'conv', 'cpc', 'roas'];
 const DASH_DEF = {
-  order: ['kpis', 'metas', 'calendario', 'ch_inv_conv', 'ch_cpc', 'ch_conc', 'ch_formatos', 'ch_unidades', 'ch_dep', 'resumen', 'indicadores', 'porconc', 'eventos'],
+  order: ['kpis', 'metas', 'comunicacion', 'calendario', 'ch_inv_conv', 'ch_cpc', 'ch_conc', 'ch_formatos', 'ch_unidades', 'ch_dep', 'resumen', 'indicadores', 'porconc', 'eventos'],
   cols: 2,
   span: { kpis: 3, calendario: 3, porconc: 3, eventos: 3 }, // 1, 2 o 3 (3 = ancho completo)
   hidden: [], collapsed: {},
   type: {}, metric: {}, kpis: KPI_IDS,
 };
+const W_TIPO = (id, L) => { const W = WIDGETS[id]; return W.types.includes(L.type[id]) ? L.type[id] : W.types[0]; };
 function cargarDiseno() {
   let d = {};
   try { d = JSON.parse(localStorage.getItem('dashLayout') || '{}'); } catch { }
@@ -506,7 +547,7 @@ function alpha(hex, a) {
   return `rgba(${parseInt(h.slice(0, 2), 16)}, ${parseInt(h.slice(2, 4), 16)}, ${parseInt(h.slice(4, 6), 16)}, ${a})`;
 }
 // series: [{ label, data, color, fmt, y2 }]
-function configGrafica(tipo, labels, series, colores) {
+function configGrafica(tipo, labels, series, colores, apilado = false) {
   const muted = cssVar('--muted'), line = cssVar('--line'), ink = cssVar('--ink');
   const dona = tipo === 'doughnut';
   const datasets = (dona ? series.slice(0, 1) : series).map((s, i) => {
@@ -518,7 +559,7 @@ function configGrafica(tipo, labels, series, colores) {
     return { ...d, type: 'bar', backgroundColor: colores && series.length === 1 ? colores.map(colorVar) : col, borderRadius: 8, borderSkipped: false, maxBarThickness: 34, order: 1 };
   });
   const usaY2 = !dona && tipo !== 'hbar' && series.some(s => s.y2);
-  const eje = (fmt, pos, grid = true) => ({ position: pos, beginAtZero: true, grid: { color: line, display: grid, drawTicks: false }, border: { display: false }, ticks: { color: muted, padding: 8, callback: v => fmt(v) } });
+  const eje = (fmt, pos, grid = true) => ({ position: pos, beginAtZero: true, grid: { color: line, display: grid, drawTicks: false }, border: { display: false }, ticks: { color: muted, padding: 8, callback: v => fmt(v), ...(fmt === int ? { precision: 0 } : {}) } });
   return {
     type: dona ? 'doughnut' : 'bar',
     data: { labels, datasets },
@@ -532,8 +573,8 @@ function configGrafica(tipo, labels, series, colores) {
           callbacks: { label: ctx => ` ${ctx.dataset.label}: ${ctx.raw == null ? '—' : ctx.dataset._fmt(ctx.raw)}` } },
       },
       scales: dona ? {} : tipo === 'hbar'
-        ? { x: eje(series[0].fmt || int, 'bottom'), y: { grid: { display: false }, border: { display: false }, ticks: { color: muted } } }
-        : { x: { grid: { display: false }, border: { display: false }, ticks: { color: muted } }, y: eje(series[0].fmt || int, 'left'), ...(usaY2 ? { y2: eje(series.find(s => s.y2).fmt || int, 'right', false) } : {}) },
+        ? { x: { ...eje(series[0].fmt || int, 'bottom'), stacked: apilado }, y: { grid: { display: false }, border: { display: false }, ticks: { color: muted }, stacked: apilado } }
+        : { x: { grid: { display: false }, border: { display: false }, ticks: { color: muted }, stacked: apilado }, y: { ...eje(series[0].fmt || int, 'left'), stacked: apilado }, ...(usaY2 ? { y2: eje(series.find(s => s.y2).fmt || int, 'right', false) } : {}) },
     },
   };
 }
@@ -567,7 +608,9 @@ function datosDashboard() {
   ];
   const eventos = S.eventos.filter(e => e.fecha_inicio && Number(e.fecha_inicio.slice(0, 4)) === Number(f.anio) && (f.conc === 'Todos' || e.concesionario === f.conc))
     .sort((a, b) => a.fecha_inicio.localeCompare(b.fecha_inicio));
-  return { f, sel, anual, inv, conv, pres, ing, ingAds, ro, meses, filas, eventos };
+  // Eventos del mes elegido, para la comunicación con asesores (el departamento no aplica a eventos)
+  const evs = f.dep !== 'Todos' ? [] : eventos.filter(e => f.mes === 'Todos' || Number(e.fecha_inicio.slice(5, 7)) === Number(f.mes));
+  return { f, sel, anual, inv, conv, pres, ing, ingAds, ro, meses, filas, eventos, evs };
 }
 function metricaDe(cs, m) {
   const inv = sum(cs, c => c.importe_gastado_usd), conv = sum(cs, c => c.conversaciones_obtenidas);
@@ -579,6 +622,27 @@ function metricaDe(cs, m) {
 const WIDGETS = {
   kpis: { title: 'Indicadores principales', render: D => ({ html: kpisHtml(D) }) },
   calendario: { title: 'Calendario de campañas', render: () => ({ html: '<div id="calendario"></div>' }) },
+  comunicacion: { title: 'Comunicación con asesores', types: ['hbar', 'bar', 'doughnut', 'table'],
+    render: (D, L) => {
+      const items = [...D.sel, ...D.evs];
+      if (!items.length) return { empty: 'Sin campañas ni eventos para los filtros elegidos.' };
+      const t = conteoInfo(items);
+      const cc = S.cat.concesionarios.filter(c => D.f.conc === 'Todos' || c.nombre === D.f.conc);
+      const estados = [...ESTADOS_INFO, SIN_INFO];
+      const chart = W_TIPO('comunicacion', L) === 'doughnut'
+        ? { labels: estados.map(e => e.l), colores: estados.map(e => e.c), series: [{ label: 'Campañas y eventos', data: estados.map(e => t[e.v]) }] }
+        : { labels: cc.map(c => c.nombre), apilado: true, series: estados.map(e => ({ label: e.l, color: e.c, data: cc.map(c => items.filter(x => x.concesionario === c.nombre && estInfo(x).v === e.v).length) })) };
+      const resp = responsablesInfo(items);
+      return {
+        sub: 'Campañas y eventos según los filtros',
+        antes: `<div class="info-sum"><div class="info-pct"><b>${t.pct != null ? pct(t.pct) : '—'}</b><span>de la información<br>llegó completa</span></div>
+          ${ESTADOS_INFO.map(e => `<div class="info-cnt" style="--ic:${e.c}"><i></i><b>${t[e.v]}</b><span>${e.l}</span></div>`).join('')}
+          ${t[''] ? `<div class="info-cnt" style="--ic:${SIN_INFO.c}"><i></i><b>${t['']}</b><span>Sin registrar</span></div>` : ''}</div>`,
+        chart,
+        despues: resp.length ? `<div class="table-wrap" style="margin-top:12px"><table class="info-resp"><thead><tr><th>Responsable</th><th class="num">Completa</th><th class="num">Parcial</th><th class="num">No recibida</th><th class="num">% completa</th></tr></thead>
+          <tbody>${resp.map(r => `<tr><td>${esc(r.nombre)}</td><td class="num">${r.completa}</td><td class="num">${r.parcial}</td><td class="num">${r.no ? `<b class="txt-no">${r.no}</b>` : 0}</td><td class="num">${r.pct != null ? pct(r.pct) : '—'}</td></tr>`).join('')}</tbody></table></div>` : '',
+      };
+    } },
   metas: { title: 'Metas anuales de vehículos', render: D => {
     const anio = Number(D.f.anio);
     const cc = S.cat.concesionarios.filter(c => D.f.conc === 'Todos' || c.nombre === D.f.conc);
@@ -635,8 +699,8 @@ const WIDGETS = {
     }).join('');
     return { html: `<div class="table-wrap"><table><thead><tr><th>Concesionario</th><th class="num">Campañas</th><th class="num">Inversión USD</th><th class="num">Conversaciones</th><th class="num">Costo/conv.</th><th class="num">Unidades</th><th class="num">Por Ads</th><th class="num">Ingresos</th><th class="num">ROAS</th></tr></thead><tbody>${rows}</tbody></table></div>` };
   } },
-  eventos: { title: 'Eventos del año', render: D => ({ html: D.eventos.length ? `<div class="table-wrap"><table><thead><tr><th>Evento</th><th>Concesionario</th><th>Inicio</th><th>Fin</th><th class="num">Duración</th><th>Promocionado</th></tr></thead>
-    <tbody>${D.eventos.map(e => `<tr><td><a href="#" data-open-ev="${e.id}">${esc(e.nombre_evento)}</a></td><td>${esc(e.concesionario)}</td><td>${fmtDate(e.fecha_inicio)}</td><td>${fmtDate(e.fecha_fin)}</td><td class="num">${duracion(e.fecha_inicio, e.fecha_fin)} d</td><td>${e.promocionado === 'Si' ? '<span class="ads-yes">Sí</span>' : e.promocionado === 'No' ? 'No' : '—'}</td></tr>`).join('')}</tbody></table></div>`
+  eventos: { title: 'Eventos del año', render: D => ({ html: D.eventos.length ? `<div class="table-wrap"><table><thead><tr><th>Evento</th><th>Concesionario</th><th>Inicio</th><th>Fin</th><th class="num">Duración</th><th>Promocionado</th><th>Información</th></tr></thead>
+    <tbody>${D.eventos.map(e => `<tr><td><a href="#" data-open-ev="${e.id}">${esc(e.nombre_evento)}</a></td><td>${esc(e.concesionario)}</td><td>${fmtDate(e.fecha_inicio)}</td><td>${fmtDate(e.fecha_fin)}</td><td class="num">${duracion(e.fecha_inicio, e.fecha_fin)} d</td><td>${e.promocionado === 'Si' ? '<span class="ads-yes">Sí</span>' : e.promocionado === 'No' ? 'No' : '—'}</td><td class="nowrap">${infoDot(e)}<span class="small">${estInfo(e).l}</span></td></tr>`).join('')}</tbody></table></div>`
     : `<p class="muted">No hay eventos registrados para este año${D.f.conc !== 'Todos' ? ' y concesionario' : ''}.</p>` }) },
 };
 
@@ -704,6 +768,7 @@ function renderDashboard() {
       else if (vacio) body = `<div class="w-empty">Sin datos para los filtros elegidos.</div>`;
       else { body = `<div class="chart-box ${tipo === 'doughnut' ? 'dona' : ''}"><canvas id="cv_${id}" role="img" aria-label="${esc(W.title)}"></canvas></div>`; pend.push([id, tipo, R.chart]); }
     }
+    if (R.antes || R.despues) body = (R.antes || '') + body + (R.despues || '');
     const span = Math.min(DL.span[id] || 1, cols);
     const col = !!DL.collapsed[id];
     const sigSpan = siguienteSpan(id);
@@ -735,7 +800,7 @@ function renderDashboard() {
     Chart.defaults.color = cssVar('--muted');
     for (const [id, tipo, ch] of pend) {
       const series = tipo === 'table' ? ch.series : ch.series.filter(s => !s.soloTabla);
-      CHARTS.push(new Chart($('#cv_' + id), configGrafica(tipo, ch.labels, series, ch.colores)));
+      CHARTS.push(new Chart($('#cv_' + id), configGrafica(tipo, ch.labels, series, ch.colores, ch.apilado && (tipo === 'bar' || tipo === 'hbar'))));
     }
   } else pend.forEach(([id]) => { const b = $(`[data-w="${id}"] .w-body`); if (b) b.innerHTML = '<div class="w-empty">No se cargó la librería de gráficas (vendor/chart.umd.min.js).</div>'; });
   activarMasonry();
@@ -817,8 +882,8 @@ function renderCalendario() {
   const last = new Date(anio, mes, 0);
   const start = new Date(first); start.setDate(1 - ((first.getDay() + 6) % 7));
   const items = [
-    ...campanasCalendario().map(c => ({ kind: 'c', id: c.id, s: c.fecha_lanzamiento, e: c.fecha_cierre && c.fecha_cierre >= c.fecha_lanzamiento ? c.fecha_cierre : c.fecha_lanzamiento, label: etiqueta(c.concesionario, c.nombre_campana), color: colorConc(c.concesionario), title: `${c.concesionario}: ${c.nombre_campana} (${fmtDate(c.fecha_lanzamiento)} – ${fmtDate(c.fecha_cierre)})` })),
-    ...eventosCalendario().map(e => ({ kind: 'e', id: e.id, s: e.fecha_inicio, e: e.fecha_fin && e.fecha_fin >= e.fecha_inicio ? e.fecha_fin : e.fecha_inicio, label: etiqueta(e.concesionario, e.nombre_evento), title: `Evento de ${e.concesionario}: ${e.nombre_evento}` })),
+    ...campanasCalendario().map(c => ({ kind: 'c', id: c.id, s: c.fecha_lanzamiento, e: c.fecha_cierre && c.fecha_cierre >= c.fecha_lanzamiento ? c.fecha_cierre : c.fecha_lanzamiento, label: etiqueta(c.concesionario, c.nombre_campana), info: c, color: colorConc(c.concesionario), title: `${c.concesionario}: ${c.nombre_campana} (${fmtDate(c.fecha_lanzamiento)} – ${fmtDate(c.fecha_cierre)})` })),
+    ...eventosCalendario().map(e => ({ kind: 'e', id: e.id, s: e.fecha_inicio, e: e.fecha_fin && e.fecha_fin >= e.fecha_inicio ? e.fecha_fin : e.fecha_inicio, label: etiqueta(e.concesionario, e.nombre_evento), info: e, title: `Evento de ${e.concesionario}: ${e.nombre_evento}` })),
   ];
   const today = todayIso();
   let weeks = '';
@@ -845,7 +910,7 @@ function renderCalendario() {
       let lane = lanes.findIndex(endCol => endCol < c0);
       if (lane === -1) { lane = lanes.length; lanes.push(c1); } else lanes[lane] = c1;
       const cls = ['cal-bar', it.kind === 'e' ? 'evento' : '', it.s < ws ? 'cont-l' : '', it.e > we ? 'cont-r' : ''].join(' ');
-      bars += `<button class="${cls}" style="grid-column:${c0 + 1}/${c1 + 2};grid-row:${lane + 1};${it.color ? '--bc:' + it.color : ''}" data-${it.kind === 'c' ? 'open-camp' : 'open-ev'}="${it.id}" title="${esc(it.title)}">${esc(it.label)}</button>`;
+      bars += `<button class="${cls}" style="grid-column:${c0 + 1}/${c1 + 2};grid-row:${lane + 1};${it.color ? '--bc:' + it.color : ''}" data-${it.kind === 'c' ? 'open-camp' : 'open-ev'}="${it.id}" title="${esc(it.title)} · ${estInfo(it.info).largo}">${infoDot(it.info)}${esc(it.label)}</button>`;
     }
     const h = 40 + lanes.length * 25 + 8;
     weeks += `<div class="cal-week" style="min-height:max(92px, ${h}px)">${days}<div class="cal-bars">${bars}</div></div>`;
@@ -941,7 +1006,7 @@ function campCard(c) {
   if (tieneMontos(c)) { const r = roas(ingresos(c), c.importe_gastado_usd); kv.push(['Ingresos aprox.', usd(ingresos(c))], ['ROAS · por cada $1', fmtRoas(r)]); }
   const notas = [
     ['Categoría de servicios', c.categoria_servicios], ['Categoría de repuestos', c.categoria_repuestos],
-    ['Formato del anuncio', c.formato_anuncio], ['Incentivos', c.incentivos], ['Observaciones', c.observaciones],
+    ['Formato del anuncio', c.formato_anuncio], ['Incentivos', c.incentivos], ['Observaciones', c.observaciones], ['Información que faltó', c.info_falta],
   ].filter(n => n[1]);
   return `<article class="camp-card" style="--c:${esc(colorConc(c.concesionario))}">
     <div style="display:flex;justify-content:space-between;gap:10px;align-items:start">
@@ -949,7 +1014,7 @@ function campCard(c) {
       <div class="small muted">${esc(c.concesionario)} · ID ${esc(c.identificador_campana || 'sin ID')} · ${fmtDate(c.fecha_lanzamiento)} – ${fmtDate(c.fecha_cierre)}</div></div>
       <button class="btn sm" data-edit-camp="${c.id}">Editar</button>
     </div>
-    <div style="margin-top:8px">${deps.map(d => `<span class="tag">${esc(d)}</span>`).join('')} ${(c.formatos || []).map(x => `<span class="tag outline">${esc(x)}</span>`).join('')}</div>
+    <div style="margin-top:8px">${infoBadge(c)} ${deps.map(d => `<span class="tag">${esc(d)}</span>`).join('')} ${(c.formatos || []).map(x => `<span class="tag outline">${esc(x)}</span>`).join('')}</div>
     ${principalHtml(c)}
     <div class="kv">${kv.map(([k, v]) => `<div>${k}<b>${v}</b></div>`).join('')}</div>
     ${ventasHtml(c)}
@@ -975,6 +1040,7 @@ function evCard(e) {
       <div><h3>${esc(e.nombre_evento)}</h3><div class="small muted">Evento · ${esc(e.concesionario)} · ${fmtDate(e.fecha_inicio)} – ${fmtDate(e.fecha_fin)} · ${duracion(e.fecha_inicio, e.fecha_fin)} d</div></div>
       <button class="btn sm" data-edit-ev="${e.id}">Editar</button>
     </div>
+    <div style="margin-top:8px">${infoBadge(e)}</div>${e.info_falta ? `<p class="note"><span>Información que faltó:</span> ${esc(e.info_falta)}</p>` : ''}
     ${(e.imagenes || []).length ? `<div class="thumbs" style="margin-top:10px">${e.imagenes.map((id, ii) => `<button class="thumb" data-lbset="ev:${e.id}" data-i="${ii}" aria-label="Ampliar imagen"><img data-img="${id}" alt=""></button>`).join('')}</div>` : ''}
     <div class="promo-box">
       <div class="promo-row"><span class="promo-q">¿Se promocionó?</span>${segHtml('ev-promocionado', e.promocionado, `data-ev="${e.id}"`)}</div>
@@ -1054,6 +1120,7 @@ function renderCampanas() {
     (L.anio === 'Todos' || anioDe(c) === Number(L.anio)) &&
     (L.conc === 'Todos' || c.concesionario === L.conc) &&
     (L.dep === 'Todos' || (c.departamentos || []).includes(L.dep)) &&
+    (!L.info || L.info === 'Todos' || estInfo(c).v === (L.info === 'sin' ? '' : L.info)) &&
     (!q || `${c.nombre_campana} ${c.identificador_campana} ${c.observaciones || ''}`.toLowerCase().includes(q)))
     .sort((a, b) => (b.fecha_lanzamiento || '').localeCompare(a.fecha_lanzamiento || ''));
   $('#view').innerHTML = `
@@ -1065,15 +1132,17 @@ function renderCampanas() {
     <label>Año<select data-f="l.anio">${opts(aniosDisponibles(), L.anio)}</select></label>
     <label>Concesionario<select data-f="l.conc">${opts(S.cat.concesionarios.map(c => c.nombre), L.conc)}</select></label>
     <label>Departamento<select data-f="l.dep">${opts(S.cat.departamentos.map(d => d.codigo), L.dep)}</select></label>
+    <label>Información<select data-f="l.info">${opts([...ESTADOS_INFO.map(e => ({ v: e.v, l: e.l })), { v: 'sin', l: 'Sin registrar' }], L.info || 'Todos')}</select></label>
     <label>Buscar<input type="search" data-f="l.q" value="${esc(L.q)}" placeholder="Nombre, ID u observación"></label>
   </div>
   <section class="panel">
   ${rows.length ? `<div class="table-wrap"><table>
-    <thead><tr><th>Lanzamiento</th><th>Cierre</th><th>Concesionario</th><th>Campaña</th><th>Dptos.</th><th class="num">Inversión</th><th class="num">Conv.</th><th class="num">Costo/conv.</th><th class="num">Unid.</th><th class="num">Formatos</th><th></th></tr></thead>
+    <thead><tr><th>Lanzamiento</th><th>Cierre</th><th>Concesionario</th><th>Campaña</th><th>Información</th><th>Dptos.</th><th class="num">Inversión</th><th class="num">Conv.</th><th class="num">Costo/conv.</th><th class="num">Unid.</th><th class="num">Formatos</th><th></th></tr></thead>
     <tbody>${rows.map(c => `<tr>
       <td>${fmtDate(c.fecha_lanzamiento)}</td><td>${fmtDate(c.fecha_cierre)}</td>
       <td><span class="dot" style="background:${esc(colorConc(c.concesionario))}"></span>${esc(c.concesionario)}</td>
       <td><a href="#" data-open-camp="${c.id}">${esc(c.nombre_campana)}</a><div class="small muted">${esc(c.identificador_campana || 'sin ID')}</div></td>
+      <td class="nowrap">${infoDot(c)}<span class="small">${estInfo(c).l}</span>${c.info_responsable ? `<div class="small muted">${esc(c.info_responsable)}</div>` : ''}</td>
       <td>${(c.departamentos || []).map(d => `<span class="tag">${esc(d)}</span>`).join('')}</td>
       <td class="num">${usd(c.importe_gastado_usd)}</td><td class="num">${int(c.conversaciones_obtenidas)}</td>
       <td class="num">${costoConv(c) != null ? usd(costoConv(c)) : '—'}</td><td class="num">${(c.ventas || []).some(esVehiculo) ? int(unidades(c)) : ''}</td>
@@ -1155,6 +1224,7 @@ function abrirFormCampana(id, fecha) {
       <p class="hint" style="margin:0 0 10px">Lo que se vendió gracias a esta campaña: vehículos, repuestos, accesorios, servicios… Escribe la descripción con tus palabras; el sistema te sugiere lo que ya escribiste antes, sin llenar los catálogos. Con el monto aproximado de cada venta, el sistema calcula los ingresos y el ROAS.</p>
       <div id="ventasBox"></div>
     </fieldset>
+    ${infoFieldset(F)}
     <fieldset><legend>Otros</legend><div class="fgrid">
       <label class="f wide"><span>Incentivos</span><input type="text" data-k="incentivos" data-type="text" value="${esc(F.incentivos)}"></label>
       <label class="f wide"><span>Observaciones</span><textarea data-k="observaciones" data-type="text">${esc(F.observaciones)}</textarea></label>
@@ -1382,6 +1452,7 @@ async function guardarCampana() {
   if (!enGrupo(c.departamentos, 'lat')) { c.bpu_obtenidos = null; c.bpu_obtenidos_ads = null; }
   if (!enGrupo(c.departamentos, 'repuestos')) { c.tickets_recibidos = null; c.tickets_concretados = null; c.categoria_repuestos = ''; c.formato_anuncio = ''; }
   if (!enGrupo(c.departamentos, 't100')) c.cambios_realizados = null;
+  c.info_responsable = canonResponsable(c.info_responsable); if (c.info_estado === 'completa' || !c.info_estado) c.info_falta = '';
   c.anuncios = F.anuncios.map(a => ({ ...a, nombre: (a.nombre || '').trim(), inversion: parseNum(a.inversion), conversaciones: parseNum(a.conversaciones) }))
     .filter(a => a.imagenes.length || a.nombre || a.inversion != null || a.conversaciones != null);
   c.principal = F.principal.slice(0, 1);
@@ -1449,14 +1520,25 @@ function renderEventos() {
   <div class="page-head"><div><h1>Eventos</h1><p class="lead">Los eventos se registran sin métricas de resultados y aparecen en el calendario del dashboard.</p></div>
   <button class="btn primary" data-new-ev>Nuevo evento</button></div>
   <section class="panel">
-  ${evs.length ? `<div class="table-wrap"><table><thead><tr><th>Evento</th><th>Concesionario</th><th>Inicio</th><th>Fin</th><th class="num">Duración</th><th class="num">Fotos</th><th></th></tr></thead>
+  ${evs.length ? `<div class="table-wrap"><table><thead><tr><th>Evento</th><th>Concesionario</th><th>Inicio</th><th>Fin</th><th class="num">Duración</th><th>Información</th><th class="num">Fotos</th><th></th></tr></thead>
   <tbody>${evs.map(e => `<tr><td><a href="#" data-open-ev="${e.id}">${esc(e.nombre_evento)}</a></td><td><span class="dot" style="background:${esc(colorConc(e.concesionario))}"></span>${esc(e.concesionario)}</td>
-  <td>${fmtDate(e.fecha_inicio)}</td><td>${fmtDate(e.fecha_fin)}</td><td class="num">${duracion(e.fecha_inicio, e.fecha_fin)} d</td><td class="num">${(e.imagenes || []).length || ''}</td>
+  <td>${fmtDate(e.fecha_inicio)}</td><td>${fmtDate(e.fecha_fin)}</td><td class="num">${duracion(e.fecha_inicio, e.fecha_fin)} d</td><td class="nowrap">${infoDot(e)}<span class="small">${estInfo(e).l}</span></td><td class="num">${(e.imagenes || []).length || ''}</td>
   <td><div class="row-actions"><button class="btn sm" data-edit-ev="${e.id}">Editar</button><button class="btn sm danger" data-del-ev="${e.id}">Eliminar</button></div></td></tr>`).join('')}</tbody></table></div>`
       : `<div class="empty">Aún no hay eventos registrados.<br><button class="btn primary" data-new-ev>Nuevo evento</button></div>`}
   </section>`;
 }
 
+function infoFieldset(o) {
+  return `<fieldset><legend>Información del asesor</legend>
+    <p class="hint" style="margin:0 0 10px">¿El asesor o gerente envió la información de resultados de ${o.nombre_evento !== undefined ? 'este evento' : 'esta campaña'}? Haz clic de nuevo en la opción marcada para dejarla sin registrar.</p>
+    <div class="info-seg" role="group" aria-label="Estado de la información">${ESTADOS_INFO.map(e => `<button type="button" class="${o.info_estado === e.v ? 'on' : ''}" style="--ic:${e.c}" data-infoest="${e.v}" aria-pressed="${o.info_estado === e.v}"><i></i>${e.l}</button>`).join('')}</div>
+    <div class="fgrid" style="margin-top:12px">
+      <label class="f"><span>Responsable (asesor o gerente)</span><input type="text" data-k="info_responsable" data-type="text" list="dlResp" value="${esc(o.info_responsable || '')}" placeholder="Nombre"></label>
+      <label class="f wide" data-info-falta ${o.info_estado === 'parcial' || o.info_estado === 'no' ? '' : 'hidden'}><span>¿Qué faltó?</span><textarea data-k="info_falta" data-type="text" placeholder="Ej.: no enviaron las ventas de repuestos ni los tickets">${esc(o.info_falta || '')}</textarea></label>
+    </div>
+    <datalist id="dlResp">${historialResponsables().map(n => `<option value="${esc(n)}">`).join('')}</datalist>
+  </fieldset>`;
+}
 function abrirFormEvento(id, fecha) {
   closeDrawer();
   const base = id ? S.eventos.find(e => e.id === id) : { id: uid(), concesionario: S.f.conc !== 'Todos' ? S.f.conc : '', nombre_evento: '', fecha_inicio: fecha || '', fecha_fin: fecha || '', imagenes: [] };
@@ -1474,6 +1556,7 @@ function abrirFormEvento(id, fecha) {
       <label class="f" data-field="fecha_inicio"><span>Inicio</span><input type="date" data-k="fecha_inicio" data-type="text" value="${esc(FE.fecha_inicio)}"></label>
       <label class="f" data-field="fecha_fin"><span>Fin</span><input type="date" data-k="fecha_fin" data-type="text" value="${esc(FE.fecha_fin)}"></label>
     </div></fieldset>
+    ${infoFieldset(FE)}
     <fieldset><legend>Promoción del evento</legend><div id="evPromo"></div></fieldset>
     <fieldset><legend>Fotos del evento</legend><div id="evImgs"></div></fieldset>
   </div>
@@ -1517,6 +1600,7 @@ async function guardarEvento() {
   if (e.fecha_inicio && !e.fecha_fin) e.fecha_fin = e.fecha_inicio;
   const err = [], bad = [];
   if (e.promocionado !== 'Si') e.campanas_vinculadas = [];
+  e.info_responsable = canonResponsable(e.info_responsable); if (e.info_estado === 'completa' || !e.info_estado) e.info_falta = '';
   if (!e.concesionario) { err.push('Elige el concesionario.'); bad.push('concesionario'); }
   if (!e.nombre_evento) { err.push('Escribe el nombre del evento.'); bad.push('nombre_evento'); }
   if (!e.fecha_inicio) { err.push('Indica la fecha de inicio.'); bad.push('fecha_inicio'); }
@@ -1759,12 +1843,13 @@ function exportarExcel() {
     categoria_repuestos: c.categoria_repuestos, formato_anuncio: c.formato_anuncio, categoria_servicios: c.categoria_servicios, incentivos: c.incentivos, observaciones: c.observaciones,
     unidades_vendidas: unidades(c), unidades_por_ads: unidadesAds(c), ingresos_usd: tieneMontos(c) ? ingresos(c) : null, roas: roas(ingresos(c), c.importe_gastado_usd) != null ? Math.round(roas(ingresos(c), c.importe_gastado_usd) * 100) / 100 : null,
     resumen_ventas: resumenVentas(c),
+    informacion_asesor: estInfo(c).l, responsable_informacion: c.info_responsable || '', informacion_faltante: c.info_falta || '',
     formatos_anuncio: (c.anuncios || []).map((a, i) => `${nombreAnuncio(a, i)} [${a.formato}]`).join(' ; '),
     mejor_formato: (() => { const r = rankingAnuncios(c); return r.mejor != null ? nombreAnuncio(c.anuncios[r.mejor], r.mejor) : ''; })(),
   }));
   const hVeh = camps.flatMap(c => (c.ventas || []).map(v => ({ venta_id: v.id, registro_id: c.id, concesionario: c.concesionario, nombre_campana: c.nombre_campana, fecha_lanzamiento: c.fecha_lanzamiento, categoria: v.categoria, descripcion: v.descripcion, cantidad: v.cantidad, monto_usd: v.monto ?? null, vendido_por_ads: v.vendido_por_ads, tipo_cliente: v.tipo_cliente })));
   const hAds = camps.flatMap(c => { const r = rankingAnuncios(c); return (c.anuncios || []).map((a, i) => ({ formato_id: a.id, registro_id: c.id, concesionario: c.concesionario, nombre_campana: c.nombre_campana, fecha_lanzamiento: c.fecha_lanzamiento, nombre_anuncio: nombreAnuncio(a, i), tipo_formato: a.formato, inversion_usd: a.inversion, conversaciones: a.conversaciones, costo_por_conversacion_usd: costoAnuncio(a) != null ? Math.round(costoAnuncio(a) * 10000) / 10000 : null, mejor_formato: r.mejor === i ? 'Si' : 'No', menor_costo: r.barato === i ? 'Si' : 'No', imagenes: a.imagenes.length })); });
-  const hEv = [...S.eventos].sort((a, b) => (a.fecha_inicio || '').localeCompare(b.fecha_inicio || '')).map(e => ({ evento_id: e.id, fecha_registro: e.fecha_registro ? new Date(e.fecha_registro).toLocaleString('es') : '', concesionario: e.concesionario, nombre_evento: e.nombre_evento, fecha_inicio: e.fecha_inicio, fecha_fin: e.fecha_fin, anio_inicio: e.fecha_inicio ? Number(e.fecha_inicio.slice(0, 4)) : '', mes_inicio: e.fecha_inicio ? Number(e.fecha_inicio.slice(5, 7)) : '', promocionado: e.promocionado || '', campanas_vinculadas: (e.campanas_vinculadas || []).map(id => S.campanas.find(c => c.id === id)?.nombre_campana).filter(Boolean).join(' ; '), material_pop: e.material_pop || '', detalle_promocion: e.notas_promocion || '' }));
+  const hEv = [...S.eventos].sort((a, b) => (a.fecha_inicio || '').localeCompare(b.fecha_inicio || '')).map(e => ({ evento_id: e.id, fecha_registro: e.fecha_registro ? new Date(e.fecha_registro).toLocaleString('es') : '', concesionario: e.concesionario, nombre_evento: e.nombre_evento, fecha_inicio: e.fecha_inicio, fecha_fin: e.fecha_fin, anio_inicio: e.fecha_inicio ? Number(e.fecha_inicio.slice(0, 4)) : '', mes_inicio: e.fecha_inicio ? Number(e.fecha_inicio.slice(5, 7)) : '', promocionado: e.promocionado || '', informacion_asesor: estInfo(e).l, responsable_informacion: e.info_responsable || '', informacion_faltante: e.info_falta || '', campanas_vinculadas: (e.campanas_vinculadas || []).map(id => S.campanas.find(c => c.id === id)?.nombre_campana).filter(Boolean).join(' ; '), material_pop: e.material_pop || '', detalle_promocion: e.notas_promocion || '' }));
   const hCat = [
     ...S.cat.concesionarios.map(c => ({ catalogo: 'concesionarios', valor: c.nombre, abreviatura: c.abrev, final_id_meta: c.sufijo })),
     ...S.cat.departamentos.map(d => ({ catalogo: 'departamentos', valor: d.codigo, abreviatura: '', final_id_meta: '', nombre: d.nombre })),
@@ -2012,6 +2097,17 @@ function campanasPeriodo(R, conc) {
     (!conc || c.concesionario === conc) && (R.dep === 'Todos' || (c.departamentos || []).includes(R.dep)))
     .sort((a, b) => (a.fecha_lanzamiento || '').localeCompare(b.fecha_lanzamiento || ''));
 }
+function eventosPeriodo(R, conc) {
+  if (R.dep !== 'Todos') return [];
+  return S.eventos.filter(e => e.fecha_inicio && Number(e.fecha_inicio.slice(0, 4)) === R.anio && Number(e.fecha_inicio.slice(5, 7)) >= R.desde && Number(e.fecha_inicio.slice(5, 7)) <= R.hasta && (!conc || e.concesionario === conc))
+    .sort((a, b) => a.fecha_inicio.localeCompare(b.fecha_inicio));
+}
+const itemsInfo = (R, conc) => [...campanasPeriodo(R, conc), ...eventosPeriodo(R, conc)];
+function franjaInfo(items) {
+  if (!items.length) return '';
+  const t = conteoInfo(items);
+  return `<div class="sl-info"><span class="sl-info-h">Información de asesores</span>${ESTADOS_INFO.map(e => `<span class="sl-info-c" style="--ic:${e.c}"><i></i><b>${t[e.v]}</b> ${e.l.toLowerCase()}</span>`).join('')}${t[''] ? `<span class="sl-info-c" style="--ic:${SIN_INFO.c}"><i></i><b>${t['']}</b> sin registrar</span>` : ''}</div>`;
+}
 const concesReporte = R => S.cat.concesionarios.filter(c => R.conc === 'Todos' || c.nombre === R.conc);
 
 function statsConc(R, conc) {
@@ -2041,6 +2137,7 @@ function slidesReporte(R) {
   for (const cc of concesReporte(R)) {
     L.push({ tipo: 'ventas', conc: cc.nombre, titulo: `${cc.nombre} · Ventas del período` });
     for (const c of campanasPeriodo(R, cc.nombre)) L.push({ tipo: 'cvc', conc: cc.nombre, camp: c.id, titulo: `${cc.nombre} · ${c.nombre_campana}` });
+    if (itemsInfo(R, cc.nombre).length) L.push({ tipo: 'info', conc: cc.nombre, titulo: `${cc.nombre} · Comunicación con asesores` });
     L.push({ tipo: 'recom', conc: cc.nombre, titulo: `${cc.nombre} · Recomendaciones` });
   }
   return L;
@@ -2063,9 +2160,9 @@ function fmtTexto(t) {
 }
 
 /* ---------- Slides ---------- */
-function slideMarco(contenido, { acc = 'var(--ink)', titulo = '', sub = '', i, N, R, extraCls = '' }) {
+function slideMarco(contenido, { acc = 'var(--ink)', titulo = '', sub = '', i, N, R, extraCls = '', headExtra = '' }) {
   return `<div class="slide ${extraCls}" style="--acc:${acc}">
-    ${titulo ? `<header class="sl-head"><h2 class="sl-title">${titulo}</h2>${sub ? `<p class="sl-sub">${sub}</p>` : ''}</header>` : ''}
+    ${titulo ? `<header class="sl-head"><div><h2 class="sl-title">${titulo}</h2>${sub ? `<p class="sl-sub">${sub}</p>` : ''}</div>${headExtra}</header>` : ''}
     <div class="sl-body fit-box"><div class="fit">${contenido}</div></div>
     <footer class="sl-foot"><span>Evaluación de campañas · ${esc(periodoTxt(R))}${R.dep !== 'Todos' ? ' · ' + esc(R.dep) : ''}</span><span>${i + 1} / ${N}</span></footer>
   </div>`;
@@ -2112,7 +2209,7 @@ function slideVentas(R, conc, i, N) {
   const body = `<div class="sl-ventas">${cards}</div>
     <div class="sl-metas"><div class="sl-metas-h">Avance contra la meta anual · vendidos por Ads, enero – ${MESES[R.hasta - 1].toLowerCase()}</div>
       <div class="sl-metas-g">${barraMeta(nMeta, m.nuevos, 'Nuevos')}${barraMeta(uMeta, m.usados, 'Usados')}</div></div>`;
-  return slideMarco(body, { acc: ci.color, titulo: `${esc(conc)}: <b>Ventas del período</b>`, sub: `Ventas atribuidas a campañas digitales · ${esc(periodoTxt(R))}`, i, N, R });
+  return slideMarco(body, { acc: ci.color, titulo: `${esc(conc)}: <b>Ventas del período</b>`, sub: `Ventas atribuidas a campañas digitales · ${esc(periodoTxt(R))}`, i, N, R, headExtra: franjaInfo(itemsInfo(R, conc)) });
 }
 
 function slideCvc(R, conc, campId, i, N) {
@@ -2166,10 +2263,29 @@ function slideRecom(R, conc, i, N) {
   return slideMarco(body, { acc: ci.color, titulo: `${esc(conc)}: <b>Recomendaciones</b>`, sub: esc(periodoTxt(R)), i, N, R });
 }
 
+function slideInfo(R, conc, i, N) {
+  const ci = concInfo(conc), items = itemsInfo(R, conc), t = conteoInfo(items), resp = responsablesInfo(items);
+  const estados = [...ESTADOS_INFO, ...(t[''] ? [SIN_INFO] : [])];
+  const barra = `<div class="si-bar">${estados.filter(e => t[e.v]).map(e => `<span style="flex:${t[e.v]};background:${e.c}" title="${e.l}: ${t[e.v]}"></span>`).join('')}</div>`;
+  const body = `<div class="si">
+    <div class="si-left">
+      <div class="si-pct"><b>${t.pct != null ? pct(t.pct) : '—'}</b><span>de la información llegó completa<br>${t.registrados} de ${items.length} con estado registrado</span></div>
+      ${barra}
+      <div class="si-cards">${estados.map(e => `<div class="si-card" style="--ic:${e.c}"><b>${t[e.v]}</b><span>${e.l}</span></div>`).join('')}</div>
+      ${resp.length ? `<table class="sl-table si-resp"><thead><tr><th>Responsable</th><th class="num">Completa</th><th class="num">Parcial</th><th class="num">No recibida</th></tr></thead>
+        <tbody>${resp.map(r => `<tr><td>${esc(r.nombre)}</td><td class="num">${r.completa}</td><td class="num">${r.parcial}</td><td class="num">${r.no}</td></tr>`).join('')}</tbody></table>` : ''}
+    </div>
+    <div class="si-right"><h3 class="si-h">Detalle</h3>
+      <ul class="si-list">${items.map(x => { const e = estInfo(x); return `<li style="--ic:${e.c}"><i></i><div><b>${esc(tituloItem(x))}</b><span class="muted"> · ${x.nombre_evento !== undefined ? 'Evento' : esc((x.departamentos || []).join(', '))}${x.info_responsable ? ' · ' + esc(x.info_responsable) : ''}</span>
+        <div class="si-est">${e.largo}${x.info_falta ? `: ${esc(x.info_falta)}` : ''}</div></div></li>`; }).join('')}</ul>
+    </div></div>`;
+  return slideMarco(body, { acc: ci.color, titulo: `${esc(conc)}: <b>Comunicación con asesores</b>`, sub: `Información de resultados recibida de asesores y gerentes · ${esc(periodoTxt(R))}`, i, N, R });
+}
 function htmlSlide(sl, i, N, R) {
   if (sl.tipo === 'portada') return slidePortada(R, i, N);
   if (sl.tipo === 'ventas') return slideVentas(R, sl.conc, i, N);
   if (sl.tipo === 'cvc') return slideCvc(R, sl.conc, sl.camp, i, N);
+  if (sl.tipo === 'info') return slideInfo(R, sl.conc, i, N);
   return slideRecom(R, sl.conc, i, N);
 }
 
@@ -2400,6 +2516,18 @@ function sugerencias(R, conc) {
   if (convRep >= 50 && !s.rep && !s.tkC) out.resumen.push(`Las campañas de repuestos generaron ${int(convRep)} conversaciones, pero no hay ventas ni tickets concretados registrados: es prioridad revisar los tiempos de respuesta y el cierre.`);
   if (s.cpu) out.resumen.push(`Se obtuvieron ${int(s.cpu)} CPU de servicio${s.cpuAds ? `, ${int(s.cpuAds)} de ellos por Ads` : ''}.`);
   if (s.bpu) out.resumen.push(`Latonería y pintura obtuvo ${int(s.bpu)} BPU${s.bpuAds ? `, ${int(s.bpuAds)} por Ads` : ''}.`);
+  {
+    const items = itemsInfo(R, conc), t = conteoInfo(items);
+    if (t.no || t.parcial) {
+      const malos = items.filter(x => ['no', 'parcial'].includes(estInfo(x).v));
+      const nombres = [...new Set(malos.map(x => x.info_responsable).filter(Boolean))];
+      const partes = [];
+      if (t.no) partes.push(`la información de ${t.no} de ${items.length} ${items.length === 1 ? 'campaña o evento' : 'campañas y eventos'} no se recibió`);
+      if (t.parcial) partes.push(`${t.parcial} ${t.parcial === 1 ? 'llegó incompleta' : 'llegaron incompletas'}`);
+      out.resumen.push(`**Comunicación:** ${partes.join(' y ')}${nombres.length ? ` (responsables: ${listaY(nombres)})` : ''}; los resultados de ventas de este período pueden estar subestimados.`);
+    } else if (t.registrados && t.completa === t.registrados) out.resumen.push(`**Comunicación:** se recibió la información completa de ${t.completa === 1 ? 'la única campaña o evento registrado' : `las ${t.completa} campañas y eventos registrados`}.`);
+    if (t['']) out.resumen.push(`${t['']} ${t[''] === 1 ? 'campaña o evento no tiene' : 'campañas o eventos no tienen'} registrado si se recibió la información del asesor.`);
+  }
   if (s.pres && s.inv / s.pres < .8) out.resumen.push(`Se ejecutó el ${pct(s.inv / s.pres)} del presupuesto asignado (${usd(s.inv)} de ${usd(s.pres)}).`);
   const m = metaDe(conc, R.anio);
   for (const [k, cat, lbl] of [['nuevos', 'Vehículo nuevo', 'nuevos'], ['usados', 'Vehículo usado', 'usados']]) {
@@ -2456,12 +2584,15 @@ function textoDatos(R, solo) {
     L.push(`Campañas: ${s.n} | Inversión: ${usd(s.inv)} | Presupuesto: ${usd(s.pres)} | Conversaciones: ${int(s.conv)} | Costo/conv.: ${s.cpc != null ? usd(s.cpc) : '—'} | Ingresos aprox.: ${s.hayMontos ? usd(s.ing) : '—'} | ROAS: ${fmtRoas(s.roas)}`);
     L.push(`Ventas: nuevos ${s.nuevos} (${s.nuevosAds} por Ads) · usados ${s.usados} (${s.usadosAds} por Ads) · repuestos/accesorios ${s.rep} · tickets REP ${s.tkC} de ${s.tkR} · CPU ${s.cpu} (${s.cpuAds} por Ads)${tieneLat(cc.nombre) ? ` · BPU ${s.bpu} (${s.bpuAds} por Ads)` : ''}`);
     if (m.nuevos || m.usados) L.push(`Meta anual (vendidos por Ads, enero–${MESES[R.hasta - 1].toLowerCase()}): nuevos ${unidadesMeta(cc.nombre, R.anio, R.hasta, 'Vehículo nuevo')} de ${m.nuevos ?? '—'} · usados ${unidadesMeta(cc.nombre, R.anio, R.hasta, 'Vehículo usado')} de ${m.usados ?? '—'}`);
+    { const t = conteoInfo(itemsInfo(R, cc.nombre)); if (t.total) L.push(`Información de asesores (campañas y eventos): ${t.completa} completa · ${t.parcial} parcial · ${t.no} no recibida · ${t['']} sin registrar`); }
+    for (const e of eventosPeriodo(R, cc.nombre)) L.push(`- Evento “${e.nombre_evento}” ${fmtDate(e.fecha_inicio)}–${fmtDate(e.fecha_fin)}: promocionado ${e.promocionado || '—'}, material POP ${e.material_pop || '—'}; información: ${estInfo(e).largo}${e.info_responsable ? ` (${e.info_responsable})` : ''}${e.info_falta ? ` — faltó: ${e.info_falta}` : ''}`);
     if (p.n) L.push(`Período anterior (${periodoTxt(P)}): ${p.n} campañas · inversión ${usd(p.inv)} · ${int(p.conv)} conversaciones · costo/conv. ${p.cpc != null ? usd(p.cpc) : '—'}`);
     for (const c of s.cs) {
       const r = rankingAnuncios(c);
       L.push(`- Campaña “${c.nombre_campana}” [${(c.departamentos || []).join(', ')}] ${fmtDate(c.fecha_lanzamiento)}–${fmtDate(c.fecha_cierre)}: inversión ${usd(c.importe_gastado_usd)}, ${int(c.conversaciones_obtenidas)} conversaciones, costo/conv. ${costoConv(c) != null ? usd(costoConv(c)) : '—'}; formatos de campaña: ${(c.formatos || []).join(', ') || '—'}`);
       (c.anuncios || []).forEach((a, k) => L.push(`    · ${nombreAnuncio(a, k)} [${a.formato}]: inversión ${a.inversion != null ? usd(a.inversion) : '—'}, ${a.conversaciones != null ? int(a.conversaciones) : '—'} conv., costo/conv. ${costoAnuncio(a) != null ? usd(costoAnuncio(a)) : '—'}${k === r.mejor ? ' ★ mejor formato' : k === r.barato ? ' (menor costo)' : ''}`));
       if ((c.ventas || []).length) L.push(`    Ventas: ${c.ventas.map(v => `${v.cantidad} × ${v.descripcion} (${v.categoria}${v.monto != null ? ', ' + usd(v.monto) : ''}${v.vendido_por_ads === 'Si' ? ', por Ads' : ''})`).join('; ')}`);
+      L.push(`    Información del asesor: ${estInfo(c).largo}${c.info_responsable ? ` (${c.info_responsable})` : ''}${c.info_falta ? ` — faltó: ${c.info_falta}` : ''}`);
       if (c.observaciones) L.push(`    Observaciones: ${c.observaciones}`);
       if (c.incentivos) L.push(`    Incentivos: ${c.incentivos}`);
     }
@@ -2506,6 +2637,13 @@ document.addEventListener('click', async e => {
 
   if (d.themeSet) return cambiarTema(d.themeSet);
   if (d.view) return go(d.view);
+  if (d.infoest !== undefined) {
+    const o = F || FE; if (!o) return;
+    o.info_estado = t.classList.contains('on') ? '' : d.infoest;
+    $$('[data-infoest]', $('#modal')).forEach(b => { b.classList.toggle('on', b.dataset.infoest === o.info_estado); b.setAttribute('aria-pressed', b.dataset.infoest === o.info_estado); });
+    const fl = $('[data-info-falta]', $('#modal')); if (fl) fl.hidden = !(o.info_estado === 'parcial' || o.info_estado === 'no');
+    return;
+  }
   if (d.repStep) return irSlide(repFiltros().page + Number(d.repStep));
   if (d.repEdit) return abrirEditorReporte(d.repEdit);
   if (d.saveRep !== undefined) return guardarReporte();
