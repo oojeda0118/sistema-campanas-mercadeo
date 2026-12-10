@@ -117,6 +117,7 @@ const DEFAULT_CATALOGOS = {
   formatos: ['Post estático', 'Reel', 'Carrusel', 'Historia', 'Secuencia de formatos'],
   tipo_cliente: ['Nuevo', 'Viejo', 'No se'],
   responsables: [],
+  precios: {},
   modelos: ['4Runner', 'Agya', 'Corolla', 'Corolla Cross', 'Fortuner', 'Fortuner SW4', 'Hilux', 'Land Cruiser 70', 'Prado TX', 'Prado WX', 'Yaris Cross', 'Yaris E', 'Yaris G', 'Yaris Sedan'],
 };
 
@@ -358,6 +359,40 @@ const ingresos = c => sum(c.ventas || [], v => v.monto);
 const ingresosAds = c => sum((c.ventas || []).filter(v => v.vendido_por_ads === 'Si'), v => v.monto);
 const tieneMontos = c => (c.ventas || []).some(v => v.monto != null);
 const roas = (ing, inv) => (inv > 0 && ing > 0) ? ing / inv : null;
+// ROAS = ingresos de las ventas marcadas "por Ads" ÷ inversión
+const roasCamp = c => roas(ingresosAds(c), c.importe_gastado_usd);
+const tieneMontosAds = c => (c.ventas || []).some(v => v.vendido_por_ads === 'Si' && v.monto != null);
+
+/* ---------- Precios de vehículos (catálogo por año y concesionario) ---------- */
+// S.cat.precios = { "2027": { "Hilux 4x4": { "Toyopuerto": 45000, ... } } }
+function precioVehiculo(modelo, conc, anio) {
+  const P = S.cat.precios || {}, k = claveTexto(modelo || '');
+  if (!k || !conc) return null;
+  const anios = Object.keys(P).map(Number).filter(a => a <= anio).sort((a, b) => b - a);
+  for (const a of anios) {
+    const m = Object.keys(P[a] || {}).find(x => claveTexto(x) === k);
+    const v = m ? P[a][m]?.[conc] : null;
+    if (v != null && v !== '') return { precio: Number(v), anio: a };
+  }
+  return null;
+}
+function anioForm() {
+  const f = $('[data-k="fecha_lanzamiento"]', $('#modal'))?.value;
+  return f ? Number(f.slice(0, 4)) : new Date().getFullYear();
+}
+function precioSugerido(v) {
+  if (v.categoria !== 'Vehículo nuevo' || v.vendido_por_ads !== 'Si') return null;
+  return precioVehiculo(v.descripcion, concForm(), anioForm());
+}
+// Completa el monto con el precio de catálogo, salvo que se haya escrito a mano
+function sugerirMonto(v) {
+  if (v.monto_manual) return;
+  const p = precioSugerido(v);
+  const cant = Number(v.cantidad) || 1;
+  if (p) v.monto = String(Math.round(p.precio * cant * 100) / 100);
+  else if (v.monto_auto) v.monto = '';
+  v.monto_auto = !!p;
+}
 const fmtRoas = v => v == null ? '—' : v >= 100 ? '$' + Math.round(v).toLocaleString('en-US') : usd(v);
 const cantCategoria = (c, cat) => sum((c.ventas || []).filter(v => v.categoria === cat), v => v.cantidad);
 const concInfo = nombre => S.cat.concesionarios.find(c => c.nombre === nombre) || { nombre, abrev: nombre?.slice(0, 2).toUpperCase(), sufijo: '', color: '#5A6672', latoneria: false };
@@ -675,22 +710,22 @@ function abrirFormRecurso(id, anio) {
   <div class="modal-head"><h2 style="margin:0">${id ? 'Editar tarjeta' : 'Nueva tarjeta'}</h2><button class="btn ghost" data-cancel>Cancelar</button></div>
   <div class="modal-body"><div id="formErrors"></div>
     <fieldset><legend>Contenido</legend><div class="fgrid">
-      <label class="f wide"><span>Título</span><input class="inp" data-rf="titulo" value="${esc(RF.titulo)}" placeholder="Ej.: Manual de marca Toyota"></label>
-      <label class="f wide"><span>Subtítulo (opcional)</span><input class="inp" data-rf="subtitulo" value="${esc(RF.subtitulo || '')}" placeholder="Ej.: Versión 2025 · colores, logos y tipografías"></label>
-      <label class="f wide"><span>Enlace</span><input class="inp" data-rf="url" value="${esc(RF.url || '')}" placeholder="Pega el enlace de Drive, Canva, una página…" inputmode="url"><span class="hint" data-rf-tipo>${RF.url ? esc(tipoLink(RF.url).l) : 'Puedes dejarlo vacío y agregarlo después.'}</span></label>
+      <label class="f wide"><span>Título</span><input class="inp" data-rcf="titulo" value="${esc(RF.titulo)}" placeholder="Ej.: Manual de marca Toyota"></label>
+      <label class="f wide"><span>Subtítulo (opcional)</span><input class="inp" data-rcf="subtitulo" value="${esc(RF.subtitulo || '')}" placeholder="Ej.: Versión 2025 · colores, logos y tipografías"></label>
+      <label class="f wide"><span>Enlace</span><input class="inp" data-rcf="url" value="${esc(RF.url || '')}" placeholder="Pega el enlace de Drive, Canva, una página…" inputmode="url"><span class="hint" data-rf-tipo>${RF.url ? esc(tipoLink(RF.url).l) : 'Puedes dejarlo vacío y agregarlo después.'}</span></label>
     </div></fieldset>
     <fieldset><legend>Organización</legend><div class="fgrid">
-      <label class="f"><span>Sección</span><select class="inp" data-rf="anio"><option value="">Siempre a mano</option>${recAnios().map(a => `<option value="${a}" ${RF.anio === a ? 'selected' : ''}>Recursos de ${a}</option>`).join('')}</select></label>
-      <label class="f"><span>Grupo (opcional)</span><input class="inp" data-rf="grupo" list="dlRecGrupo" value="${esc(RF.grupo || '')}" placeholder="Ej.: Manuales de marca"><datalist id="dlRecGrupo">${grupos.map(g => `<option value="${esc(g)}">`).join('')}</datalist><span class="hint">Las tarjetas con el mismo grupo se muestran juntas. Escribe uno nuevo o elige uno existente.</span></label>
+      <label class="f"><span>Sección</span><select class="inp" data-rcf="anio"><option value="">Siempre a mano</option>${recAnios().map(a => `<option value="${a}" ${RF.anio === a ? 'selected' : ''}>Recursos de ${a}</option>`).join('')}</select></label>
+      <label class="f"><span>Grupo (opcional)</span><input class="inp" data-rcf="grupo" list="dlRecGrupo" value="${esc(RF.grupo || '')}" placeholder="Ej.: Manuales de marca"><datalist id="dlRecGrupo">${grupos.map(g => `<option value="${esc(g)}">`).join('')}</datalist><span class="hint">Las tarjetas con el mismo grupo se muestran juntas. Escribe uno nuevo o elige uno existente.</span></label>
       <div class="f wide"><span>Color</span><div class="rc-colores" role="radiogroup" aria-label="Color">${REC_COLORES.map(([k, l]) => `<button type="button" role="radio" aria-checked="${RF.color === k}" class="rc-color c-${k} ${RF.color === k ? 'on' : ''}" data-rf-color="${k}" title="${l}" aria-label="${l}"></button>`).join('')}</div></div>
     </div></fieldset>
   </div>
   <div class="modal-foot">${id ? `<button class="btn danger" data-rc-del="${id}">Eliminar tarjeta</button>` : '<span></span>'}<div class="btn-row"><button class="btn" data-cancel>Cancelar</button><button class="btn primary" data-rc-save>Guardar</button></div></div>`;
   m.showModal();
-  $('[data-rf="titulo"]', m).focus();
+  $('[data-rcf="titulo"]', m).focus();
 }
 async function guardarFormRecurso() {
-  const m = $('#modal'), v = k => $(`[data-rf="${k}"]`, m).value.trim();
+  const m = $('#modal'), v = k => $(`[data-rcf="${k}"]`, m).value.trim();
   const url = normUrl(v('url'));
   const err = [];
   if (!v('titulo')) err.push('Escribe un título.');
@@ -893,12 +928,12 @@ async function guardarMeta(anio, conc, campo, valor) {
 
 /* ---------------- Diseño del dashboard (arrastrable, se guarda en este equipo) ---------------- */
 const TIPOS_GRAFICA = { combo: 'Combinado', bar: 'Barras', hbar: 'Barras horizontales', line: 'Líneas', area: 'Área', doughnut: 'Dona', table: 'Tabla' };
-const METRICAS = { inv: ['Inversión USD', usd], conv: ['Conversaciones', int], cpc: ['Costo por conversación', usd], uni: ['Unidades vendidas', int], ing: ['Ingresos aprox. USD', usd] };
+const METRICAS = { inv: ['Inversión USD', usd], conv: ['Conversaciones', int], cpc: ['Costo por conversación', usd], uni: ['Unidades vendidas', int], ing: ['Ingresos aprox. USD', usd], roas: ['ROAS (por cada $1)', fmtRoas] };
 const KPI_IDS = ['camp', 'inv', 'pres', 'conv', 'cpc', 'roas'];
 const DASH_DEF = {
-  order: ['kpis', 'metas', 'comunicacion', 'calendario', 'ch_inv_conv', 'ch_cpc', 'ch_conc', 'ch_formatos', 'ch_unidades', 'ch_dep', 'resumen', 'indicadores', 'porconc', 'eventos'],
+  order: ['kpis', 'metas', 'comunicacion', 'calendario', 'ch_inv_conv', 'ch_cpc', 'ch_conc', 'ch_formatos', 'ch_unidades', 'ch_dep', 'resumen', 'indicadores', 'porconc', 'campanas', 'eventos'],
   cols: 2,
-  span: { kpis: 3, calendario: 3, porconc: 3, eventos: 3 }, // 1, 2 o 3 (3 = ancho completo)
+  span: { kpis: 3, calendario: 3, porconc: 3, campanas: 3, eventos: 3 }, // 1, 2 o 3 (3 = ancho completo)
   hidden: [], collapsed: {},
   type: {}, metric: {}, kpis: KPI_IDS,
 };
@@ -969,7 +1004,7 @@ function datosDashboard() {
   const sel = filtrar(f), anual = filtrar(f, true);
   const inv = sum(sel, c => c.importe_gastado_usd), conv = sum(sel, c => c.conversaciones_obtenidas);
   const pres = sum(sel, c => c.presupuesto_campana_usd);
-  const ing = sum(sel, ingresos), ingAds = sum(sel, ingresosAds), ro = roas(ing, inv);
+  const ing = sum(sel, ingresos), ingAds = sum(sel, ingresosAds), ro = roas(ingAds, inv);
   const anios = aniosRango(f.rango), varios = anios.length > 1;
   const meses = anios.flatMap(y => MESES.map((m, i) => {
     const cs = anual.filter(c => anioDe(c) === y && mesDe(c) === i + 1);
@@ -999,9 +1034,12 @@ function datosDashboard() {
 function metricaDe(cs, m) {
   const inv = sum(cs, c => c.importe_gastado_usd), conv = sum(cs, c => c.conversaciones_obtenidas);
   if (m === 'inv') return inv; if (m === 'conv') return conv; if (m === 'cpc') return conv ? inv / conv : null;
-  if (m === 'uni') return sum(cs, unidades); if (m === 'ing') return sum(cs, ingresos); return 0;
+  if (m === 'uni') return sum(cs, unidades); if (m === 'ing') return sum(cs, ingresos); if (m === 'roas') return roas(sum(cs, ingresosAds), inv); return 0;
 }
 
+function verMas(vista, n) {
+  return `<div class="ver-mas"><span class="muted small">${n > 5 ? `Mostrando 5 de ${n}` : `${n} ${n === 1 ? 'registro' : 'registros'}`}</span><button class="btn sm" data-ver-mas="${vista}">Ver más…</button></div>`;
+}
 // Cada widget devuelve { title, types?, metrics?, html } o { chart: { labels, series, colores } }
 const WIDGETS = {
   kpis: { title: 'Indicadores principales', render: D => ({ html: kpisHtml(D) }) },
@@ -1043,7 +1081,7 @@ const WIDGETS = {
       { label: 'Conversaciones', data: D.meses.map(r => r.conv), color: 'var(--c-conv)', fmt: int, y2: true }] }, sub: `Año ${D.aniosTxt}` }) },
   ch_cpc: { title: 'Costo por conversación por mes', types: ['line', 'area', 'bar', 'table'],
     render: D => ({ chart: { labels: D.meses.map(r => r.corto), series: [{ label: 'Costo por conversación', data: D.meses.map(r => r.cpc), color: '#F5A97A', fmt: usd }] }, sub: 'Mientras más bajo, mejor' }) },
-  ch_conc: { title: 'Por concesionario', types: ['doughnut', 'bar', 'hbar', 'table'], metrics: ['inv', 'conv', 'cpc', 'uni', 'ing'],
+  ch_conc: { title: 'Por concesionario', types: ['doughnut', 'bar', 'hbar', 'table'], metrics: ['inv', 'conv', 'cpc', 'uni', 'ing', 'roas'],
     render: (D, L) => { const m = L.metric.ch_conc || 'inv'; const cc = S.cat.concesionarios.filter(c => D.f.conc === 'Todos' || c.nombre === D.f.conc);
       return { chart: { labels: cc.map(c => c.nombre), colores: cc.map(c => c.color), series: [{ label: METRICAS[m][0], data: cc.map(c => metricaDe(D.sel.filter(x => x.concesionario === c.nombre), m)), fmt: METRICAS[m][1] }] } }; } },
   ch_formatos: { title: 'Rendimiento por formato del anuncio', types: ['combo', 'bar', 'hbar', 'doughnut', 'table'],
@@ -1079,17 +1117,24 @@ const WIDGETS = {
     const rows = S.cat.concesionarios.map(cc => {
       const cs = D.sel.filter(c => c.concesionario === cc.nombre);
       const i = sum(cs, c => c.importe_gastado_usd), v = sum(cs, c => c.conversaciones_obtenidas);
-      return `<tr><td><span class="dot" style="background:${esc(cc.color)}"></span>${esc(cc.nombre)}</td><td class="num">${cs.length}</td><td class="num">${usd(i)}</td><td class="num">${int(v)}</td><td class="num">${v ? usd(i / v) : '—'}</td><td class="num">${int(sum(cs, unidades))}</td><td class="num">${int(sum(cs, unidadesAds))}</td><td class="num">${sum(cs, ingresos) ? usd(sum(cs, ingresos)) : '—'}</td><td class="num">${fmtRoas(roas(sum(cs, ingresos), i))}</td></tr>`;
+      return `<tr><td><span class="dot" style="background:${esc(cc.color)}"></span>${esc(cc.nombre)}</td><td class="num">${cs.length}</td><td class="num">${usd(i)}</td><td class="num">${int(v)}</td><td class="num">${v ? usd(i / v) : '—'}</td><td class="num">${int(sum(cs, unidades))}</td><td class="num">${int(sum(cs, unidadesAds))}</td><td class="num">${sum(cs, ingresos) ? usd(sum(cs, ingresos)) : '—'}</td><td class="num">${fmtRoas(roas(sum(cs, ingresosAds), i))}</td></tr>`;
     }).join('');
     return { html: `<div class="table-wrap"><table><thead><tr><th>Concesionario</th><th class="num">Campañas</th><th class="num">Inversión USD</th><th class="num">Conversaciones</th><th class="num">Costo/conv.</th><th class="num">Unidades</th><th class="num">Por Ads</th><th class="num">Ingresos</th><th class="num">ROAS</th></tr></thead><tbody>${rows}</tbody></table></div>` };
   } },
+  campanas: { title: 'Campañas del período', render: D => {
+    const cs = [...D.sel].sort((a, b) => (b.fecha_lanzamiento || '').localeCompare(a.fecha_lanzamiento || ''));
+    if (!cs.length) return { html: `<p class="muted">No hay campañas en este rango de fechas${D.f.conc !== 'Todos' ? ' para este concesionario' : ''}.</p>` };
+    return { html: `<div class="table-wrap"><table><thead><tr><th>Lanzamiento</th><th>Concesionario</th><th>Campaña</th><th class="num">Inversión</th><th class="num">Conv.</th><th class="num">Costo/conv.</th><th class="num">ROAS</th></tr></thead>
+      <tbody>${cs.slice(0, 5).map(c => `<tr><td>${fmtDate(c.fecha_lanzamiento)}</td><td><span class="dot" style="background:${esc(colorConc(c.concesionario))}"></span>${esc(c.concesionario)}</td><td><a href="#" data-open-camp="${c.id}">${esc(c.nombre_campana)}</a></td><td class="num">${usd(c.importe_gastado_usd)}</td><td class="num">${int(c.conversaciones_obtenidas)}</td><td class="num">${costoConv(c) != null ? usd(costoConv(c)) : '—'}</td><td class="num">${fmtRoas(roasCamp(c))}</td></tr>`).join('')}</tbody></table></div>
+      ${verMas('campanas', cs.length)}` };
+  } },
   eventos: { title: 'Eventos del período', render: D => ({ html: D.eventos.length ? `<div class="table-wrap"><table><thead><tr><th>Evento</th><th>Concesionario</th><th>Inicio</th><th>Fin</th><th class="num">Duración</th><th>Promocionado</th><th>Información</th></tr></thead>
-    <tbody>${D.eventos.map(e => `<tr><td><a href="#" data-open-ev="${e.id}">${esc(e.nombre_evento)}</a></td><td>${esc(e.concesionario)}</td><td>${fmtDate(e.fecha_inicio)}</td><td>${fmtDate(e.fecha_fin)}</td><td class="num">${duracion(e.fecha_inicio, e.fecha_fin)} d</td><td>${e.promocionado === 'Si' ? '<span class="ads-yes">Sí</span>' : e.promocionado === 'No' ? 'No' : '—'}</td><td class="nowrap">${infoDot(e)}<span class="small">${estInfo(e).l}</span></td></tr>`).join('')}</tbody></table></div>`
+    <tbody>${[...D.eventos].sort((a, b) => b.fecha_inicio.localeCompare(a.fecha_inicio)).slice(0, 5).map(e => `<tr><td><a href="#" data-open-ev="${e.id}">${esc(e.nombre_evento)}</a></td><td>${esc(e.concesionario)}</td><td>${fmtDate(e.fecha_inicio)}</td><td>${fmtDate(e.fecha_fin)}</td><td class="num">${duracion(e.fecha_inicio, e.fecha_fin)} d</td><td>${e.promocionado === 'Si' ? '<span class="ads-yes">Sí</span>' : e.promocionado === 'No' ? 'No' : '—'}</td><td class="nowrap">${infoDot(e)}<span class="small">${estInfo(e).l}</span></td></tr>`).join('')}</tbody></table></div>${verMas('eventos', D.eventos.length)}`
     : `<p class="muted">No hay eventos en este rango de fechas${D.f.conc !== 'Todos' ? ' para este concesionario' : ''}.</p>` }) },
 };
 
 function kpisHtml(D) {
-  const { f, sel, inv, conv, pres, ing, ro } = D;
+  const { f, sel, inv, conv, pres, ing, ingAds, ro } = D;
   const K = {
     camp: `<div class="kpi" data-kpi="camp"><div class="kpi-top"><span class="kpi-name"><span class="kpi-ico">${ICO.camp}</span>Campañas</span></div>
       <div><div class="kpi-v">${int(sel.length)}</div><div class="kpi-sub">${f.rango.desde ? esc(f.rango.preset === 'personalizado' ? rangoTxt(f.rango) : presetLbl(f.rango.preset).toLowerCase()) : 'en total'}</div></div></div>`,
@@ -1102,7 +1147,7 @@ function kpisHtml(D) {
     cpc: `<div class="kpi k5" data-kpi="cpc"><div class="kpi-top"><span class="kpi-name"><span class="kpi-ico">${ICO.tag}</span>Costo por conversación</span></div>
       <div><div class="kpi-v">${conv ? usd(inv / conv) : '—'}</div><div class="kpi-sub">Inversión ÷ conversaciones</div></div></div>`,
     roas: `<div class="kpi dark" data-kpi="roas"><div class="kpi-top"><span class="kpi-name"><span class="kpi-ico">${ICO.roas}</span>ROAS</span></div>
-      <div><div class="kpi-v">${fmtRoas(ro)}</div><div class="kpi-sub">${ro != null ? `generados por cada $1 · Ingresos ${usd(ing)}` : 'Carga montos en las ventas para calcularlo'}</div></div></div>`,
+      <div><div class="kpi-v">${fmtRoas(ro)}</div><div class="kpi-sub">${ro != null ? `por cada $1 · Ventas por Ads ${usd(ingAds)}` : 'Carga los montos de las ventas por Ads para calcularlo'}</div></div></div>`,
   };
   return `<div class="kpis" data-dnd="kpi">${DL.kpis.map(id => K[id].replace('<div class="kpi', '<div draggable="true" title="Arrastra para reordenar" class="kpi')).join('')}</div>`;
 }
@@ -1372,9 +1417,9 @@ function ventasHtml(c) {
   const grupos = CATEGORIAS_VENTA.map(k => ({ k, items: vs.filter(v => v.categoria === k.v) })).filter(g => g.items.length);
   return `<div class="ventas-section"><h4 class="sec-title">Ventas de la campaña</h4>
     <div class="venta-chips">${grupos.map(g => `<span class="venta-chip"><b>${int(sum(g.items, v => v.cantidad))}</b>${esc(g.k.pl)}</span>`).join('')}</div>
-    <div class="table-wrap"><table class="ventas-table"><thead><tr><th>Categoría</th><th>Descripción</th><th class="num">Cant.</th>${tieneMontos(c) ? '<th class="num">Monto</th>' : ''}<th>Por Ads</th><th>Cliente</th></tr></thead><tbody>
-    ${grupos.flatMap(g => g.items.map(v => `<tr><td><span class="tag">${esc(v.categoria)}</span></td><td>${esc(v.descripcion)}</td><td class="num">${int(v.cantidad)}</td>${tieneMontos(c) ? `<td class="num">${v.monto != null ? usd(v.monto) : '—'}</td>` : ''}<td>${v.vendido_por_ads === 'Si' ? '<span class="ads-yes">Sí</span>' : 'No'}</td><td>${esc(v.tipo_cliente)}</td></tr>`)).join('')}
-    </tbody></table></div></div>`;
+    <div class="table-wrap"><table class="ventas-table"><thead><tr><th>Categoría</th><th>Descripción</th><th class="num">Cant.</th><th>Por Ads</th><th>Cliente</th><th class="num">Monto USD</th></tr></thead><tbody>
+    ${grupos.flatMap(g => g.items.map(v => `<tr><td><span class="tag">${esc(v.categoria)}</span></td><td>${esc(v.descripcion)}</td><td class="num">${int(v.cantidad)}</td><td>${v.vendido_por_ads === 'Si' ? '<span class="ads-yes">Sí</span>' : 'No'}</td><td>${esc(v.tipo_cliente)}</td><td class="num">${v.monto != null ? usd(v.monto) : '—'}</td></tr>`)).join('')}
+    </tbody>${tieneMontos(c) ? `<tfoot><tr><td colspan="5">Total${ingresosAds(c) ? ` · por Ads ${usd(ingresosAds(c))}` : ''}</td><td class="num">${usd(ingresos(c))}</td></tr></tfoot>` : ''}</table></div></div>`;
 }
 function campCard(c) {
   const deps = c.departamentos || [];
@@ -1387,7 +1432,8 @@ function campCard(c) {
   if (enGrupo(deps, 'repuestos')) kv.push(['Tickets recibidos', int(c.tickets_recibidos)], ['Tickets concretados', int(c.tickets_concretados)]);
   if (enGrupo(deps, 't100')) kv.push(['Cambios realizados', int(c.cambios_realizados)]);
   if ((c.ventas || []).some(esVehiculo)) kv.push(['Unidades vendidas', int(unidades(c))], ['Unidades por Ads', int(unidadesAds(c))]);
-  if (tieneMontos(c)) { const r = roas(ingresos(c), c.importe_gastado_usd); kv.push(['Ingresos aprox.', usd(ingresos(c))], ['ROAS · por cada $1', fmtRoas(r)]); }
+  kv.push(['ROAS · por cada $1', fmtRoas(roasCamp(c)), true]);
+  if (tieneMontos(c)) kv.push(['Ventas por Ads', usd(ingresosAds(c))], ['Ingresos totales aprox.', usd(ingresos(c))]);
   const notas = [
     ['Categoría de servicios', c.categoria_servicios], ['Categoría de repuestos', c.categoria_repuestos],
     ['Formato del anuncio', c.formato_anuncio], ['Incentivos', c.incentivos], ['Observaciones', c.observaciones], ['Información que faltó', c.info_falta],
@@ -1400,7 +1446,7 @@ function campCard(c) {
     </div>
     <div style="margin-top:8px">${infoBadge(c)} ${deps.map(d => `<span class="tag">${esc(d)}</span>`).join('')} ${(c.formatos || []).map(x => `<span class="tag outline">${esc(x)}</span>`).join('')}</div>
     ${principalHtml(c)}
-    <div class="kv">${kv.map(([k, v]) => `<div>${k}<b>${v}</b></div>`).join('')}</div>
+    <div class="kv">${kv.map(([k, v, hl]) => `<div${hl ? ' class="kv-hl"' : ''}>${k}<b>${v}</b></div>`).join('')}</div>
     ${ventasHtml(c)}
     ${notas.map(([k, v]) => `<p class="note"><span>${k}:</span> ${esc(v)}</p>`).join('')}
     ${(() => { const evs = S.eventos.filter(e => (e.campanas_vinculadas || []).includes(c.id)); return evs.length ? `<p class="note"><span>Promociona el evento:</span> ${evs.map(e => `<a href="#" data-open-ev="${e.id}">${esc(e.nombre_evento)}</a>`).join(', ')}</p>` : ''; })()}
@@ -1521,7 +1567,7 @@ function renderCampanas() {
   </div>
   <section class="panel">
   ${rows.length ? `<div class="table-wrap"><table>
-    <thead><tr><th>Lanzamiento</th><th>Cierre</th><th>Concesionario</th><th>Campaña</th><th>Información</th><th>Dptos.</th><th class="num">Inversión</th><th class="num">Conv.</th><th class="num">Costo/conv.</th><th class="num">Unid.</th><th class="num">Formatos</th><th></th></tr></thead>
+    <thead><tr><th>Lanzamiento</th><th>Cierre</th><th>Concesionario</th><th>Campaña</th><th>Información</th><th>Dptos.</th><th class="num">Inversión</th><th class="num">Conv.</th><th class="num">Costo/conv.</th><th class="num">Unid.</th><th class="num">Formatos</th><th class="num">ROAS</th><th></th></tr></thead>
     <tbody>${rows.map(c => `<tr>
       <td>${fmtDate(c.fecha_lanzamiento)}</td><td>${fmtDate(c.fecha_cierre)}</td>
       <td><span class="dot" style="background:${esc(colorConc(c.concesionario))}"></span>${esc(c.concesionario)}</td>
@@ -1531,6 +1577,7 @@ function renderCampanas() {
       <td class="num">${usd(c.importe_gastado_usd)}</td><td class="num">${int(c.conversaciones_obtenidas)}</td>
       <td class="num">${costoConv(c) != null ? usd(costoConv(c)) : '—'}</td><td class="num">${(c.ventas || []).some(esVehiculo) ? int(unidades(c)) : ''}</td>
       <td class="num">${(c.anuncios || []).length || ''}</td>
+      <td class="num">${roasCamp(c) != null ? `<b>${fmtRoas(roasCamp(c))}</b>` : '<span class="muted">—</span>'}</td>
       <td><div class="row-actions"><button class="btn sm" data-edit-camp="${c.id}">Editar</button><button class="btn sm danger" data-del-camp="${c.id}">Eliminar</button></div></td>
     </tr>`).join('')}</tbody></table></div>`
       : `<div class="empty">${S.campanas.length ? 'Ninguna campaña coincide con los filtros.' : 'Aún no hay campañas. Registra la primera para empezar.'}<br>${S.campanas.length ? '' : '<button class="btn primary" data-new-camp>Nueva campaña</button>'}</div>`}
@@ -1570,6 +1617,7 @@ function abrirFormCampana(id, fecha) {
   const base = id ? S.campanas.find(c => c.id === id) : nuevaCampana(fecha);
   F = structuredClone(base);
   normalizarCampana(F);
+  for (const v of F.ventas || []) if (v.monto != null && v.monto !== '' && !v.monto_auto) v.monto_manual = true;
   origImgs = idsImagenesCampana(F);
   activeDrop = null;
   const m = $('#modal');
@@ -1628,7 +1676,7 @@ function abrirFormCampana(id, fecha) {
   <div class="modal-foot"><span class="hint">${F.fecha_registro ? 'Registrada el ' + new Date(F.fecha_registro).toLocaleString('es') : 'Los campos que no apliquen pueden quedar vacíos.'}</span>
     <div class="btn-row"><button class="btn" data-cancel>Cancelar</button><button class="btn primary" data-save-camp>Guardar campaña</button></div></div>`;
   m.dataset.kind = 'camp';
-  actualizarLat(); renderVentas(); renderPrincipal(); renderAnuncios(); actualizarGrupos(); actualizarCosto();
+  actualizarLat(); F.ventas.forEach(sugerirMonto); renderVentas(); renderPrincipal(); renderAnuncios(); actualizarGrupos(); actualizarCosto();
   m.showModal();
   m.scrollTop = 0;
 }
@@ -1694,16 +1742,31 @@ function categoriaPorDefecto() {
   const deps = $$('[data-chk="departamentos"]:checked', $('#modal')).map(x => x.value);
   return (categoriasDisponibles().find(k => deps.includes(k.dep)) || CATEGORIAS_VENTA[0]).v;
 }
+function montoCelda(v, i) {
+  const p = precioSugerido(v), cant = Number(v.cantidad) || 1;
+  let hint = '';
+  if (p) {
+    const sug = Math.round(p.precio * cant * 100) / 100;
+    const distinto = v.monto_manual && Number(String(v.monto).replace(',', '.')) !== sug;
+    const corto = x => '$' + Math.round(x).toLocaleString('en-US');
+    hint = distinto
+      ? `<span class="monto-hint manual">Editado · <button type="button" class="linkbtn" data-monto-cat="${i}">usar catálogo (${corto(sug)})</button></span>`
+      : `<span class="monto-hint">Catálogo ${p.anio}: ${corto(p.precio)}${cant > 1 ? ' c/u' : ''}</span>`;
+  } else if (v.categoria === 'Vehículo nuevo' && v.vendido_por_ads === 'Si' && v.descripcion) {
+    hint = `<span class="monto-hint">Sin precio en Catálogos para ${esc(concForm() || 'este concesionario')}</span>`;
+  }
+  return `<input class="inp" inputmode="decimal" data-vta="${i}" data-vk="monto" value="${esc(v.monto ?? '')}" placeholder="${v.vendido_por_ads === 'Si' ? 'Monto de la venta' : 'Opcional'}">${hint}`;
+}
 function renderVentas() {
   const box = $('#ventasBox'); if (!box) return;
-  box.innerHTML = `${F.ventas.length ? `<div class="table-wrap"><table class="veh-table"><thead><tr><th>Categoría</th><th>Descripción</th><th>Cantidad</th><th>Monto USD <span class="muted" style="font-weight:400">(opcional)</span></th><th>Por Ads</th><th>Cliente</th><th></th></tr></thead><tbody>
+  box.innerHTML = `${F.ventas.length ? `<div class="table-wrap"><table class="veh-table"><thead><tr><th>Categoría</th><th>Descripción</th><th>Cantidad</th><th>Por Ads</th><th>Cliente</th><th>Monto USD</th><th></th></tr></thead><tbody>
     ${F.ventas.map((v, i) => { const ki = CATEGORIAS_VENTA.findIndex(k => k.v === v.categoria); const k = catVenta(v.categoria); return `<tr>
       <td style="width:170px"><select class="inp" data-vta="${i}" data-vk="categoria">${categoriasDisponibles(v.categoria).map(o => `<option ${v.categoria === o.v ? 'selected' : ''}>${o.v}</option>`).join('')}</select></td>
-      <td><input class="inp" list="dlVenta${ki < 0 ? CATEGORIAS_VENTA.length - 1 : ki}" data-vta="${i}" data-vk="descripcion" value="${esc(v.descripcion)}" placeholder="${esc(k.ph)}"></td>
+      <td style="min-width:170px"><input class="inp" list="dlVenta${ki < 0 ? CATEGORIAS_VENTA.length - 1 : ki}" data-vta="${i}" data-vk="descripcion" value="${esc(v.descripcion)}" placeholder="${esc(k.ph)}"></td>
       <td style="width:90px"><input class="inp" inputmode="numeric" data-vta="${i}" data-vk="cantidad" value="${esc(v.cantidad ?? '')}"></td>
-      <td style="width:140px"><input class="inp" inputmode="decimal" data-vta="${i}" data-vk="monto" value="${esc(v.monto ?? '')}" placeholder="Ingreso aprox."></td>
       <td style="width:100px"><select class="inp" data-vta="${i}" data-vk="vendido_por_ads">${['No', 'Si'].map(o => `<option ${v.vendido_por_ads === o ? 'selected' : ''}>${o}</option>`).join('')}</select></td>
       <td style="width:120px"><select class="inp" data-vta="${i}" data-vk="tipo_cliente">${S.cat.tipo_cliente.map(o => `<option ${v.tipo_cliente === o ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select></td>
+      <td style="width:160px">${montoCelda(v, i)}</td>
       <td style="width:40px"><button class="btn sm ghost" data-rm-vta="${i}" aria-label="Quitar venta">✕</button></td></tr>`; }).join('')}
     </tbody></table></div>` : '<p class="hint" style="margin:0 0 8px">Sin ventas registradas.</p>'}
     <button class="btn sm" data-add-vta>+ Agregar venta</button>`;
@@ -1829,7 +1892,7 @@ async function guardarCampana() {
   leerCampos(m, c);
   if (!tieneLat(c.concesionario)) c.departamentos = c.departamentos.filter(d => d !== 'LAT');
   // Ventas: leer y descartar filas vacías
-  c.ventas = F.ventas.map(v => ({ ...v, descripcion: canonizarVenta(v.categoria, v.descripcion || ''), cantidad: parseNum(v.cantidad), monto: parseNum(v.monto) }))
+  c.ventas = F.ventas.map(v => ({ ...v, descripcion: canonizarVenta(v.categoria, v.descripcion || ''), cantidad: parseNum(v.cantidad), monto: parseNum(v.monto), monto_manual: !!v.monto_manual }))
     .filter(v => v.descripcion || v.cantidad != null);
   // Limpiar secciones que no aplican a los departamentos marcados
   if (!enGrupo(c.departamentos, 'servicio')) { c.cpu_obtenidos = null; c.cpu_obtenidos_ads = null; c.categoria_servicios = ''; }
@@ -2213,6 +2276,8 @@ async function importarRespaldo(file, modo) {
     for (const x of d.departamentos || []) if (!c.departamentos.some(y => y.codigo === x.codigo)) c.departamentos.push(x);
     for (const k of ['formatos', 'tipo_cliente', 'modelos']) for (const x of d[k] || []) if (!c[k].includes(x)) c[k].push(x);
     c.responsables ||= [];
+    c.precios ||= {};
+    for (const [a, mods] of Object.entries(d.precios || {})) for (const [m, cs] of Object.entries(mods || {})) for (const [cn, v] of Object.entries(cs || {})) { const r = ((c.precios[a] ||= {})[m] ||= {}); if (r[cn] == null) r[cn] = v; }
     for (const x of d.responsables || []) if (!c.responsables.some(y => respTxt(y) === respTxt(x))) c.responsables.push(x);
     await kvSet('catalogos', c);
   }
@@ -2268,7 +2333,7 @@ function exportarExcel() {
     conversaciones_obtenidas: c.conversaciones_obtenidas, costo_por_conversacion_usd: costoConv(c) != null ? Math.round(costoConv(c) * 10000) / 10000 : null, importe_gastado_usd: c.importe_gastado_usd, presupuesto_campana_usd: c.presupuesto_campana_usd,
     cpu_obtenidos: c.cpu_obtenidos, cpu_obtenidos_ads: c.cpu_obtenidos_ads, bpu_obtenidos: c.bpu_obtenidos ?? null, bpu_obtenidos_ads: c.bpu_obtenidos_ads ?? null, tickets_recibidos: c.tickets_recibidos, tickets_concretados: c.tickets_concretados, cambios_realizados: c.cambios_realizados,
     categoria_repuestos: c.categoria_repuestos, formato_anuncio: c.formato_anuncio, categoria_servicios: c.categoria_servicios, incentivos: c.incentivos, observaciones: c.observaciones,
-    unidades_vendidas: unidades(c), unidades_por_ads: unidadesAds(c), ingresos_usd: tieneMontos(c) ? ingresos(c) : null, roas: roas(ingresos(c), c.importe_gastado_usd) != null ? Math.round(roas(ingresos(c), c.importe_gastado_usd) * 100) / 100 : null,
+    unidades_vendidas: unidades(c), unidades_por_ads: unidadesAds(c), ingresos_usd: tieneMontos(c) ? ingresos(c) : null, ingresos_por_ads_usd: tieneMontosAds(c) ? ingresosAds(c) : null, roas: roasCamp(c) != null ? Math.round(roasCamp(c) * 100) / 100 : null,
     resumen_ventas: resumenVentas(c),
     informacion_asesor: estInfo(c).l, responsable_informacion: c.info_responsable || '', informacion_faltante: c.info_falta || '',
     formatos_anuncio: (c.anuncios || []).map((a, i) => `${nombreAnuncio(a, i)} [${a.formato}]`).join(' ; '),
@@ -2289,6 +2354,7 @@ function exportarExcel() {
   const add = (rows, name, empty) => XLSX.utils.book_append_sheet(wb, rows.length ? XLSX.utils.json_to_sheet(rows) : XLSX.utils.aoa_to_sheet([empty]), name);
   const hMetas = Object.entries(S.metas).flatMap(([anio, pc]) => Object.entries(pc).map(([conc, m]) => ({ anio: Number(anio), concesionario: conc, meta_nuevos: m.nuevos ?? null, meta_usados: m.usados ?? null, nuevos_por_ads: unidadesMeta(conc, Number(anio), 12, 'Vehículo nuevo'), usados_por_ads: unidadesMeta(conc, Number(anio), 12, 'Vehículo usado') })));
   add(hCamp, 'Campañas', ['registro_id']); add(hVeh, 'Ventas', ['venta_id']); add(hAds, 'Formatos', ['formato_id']); add(hEv, 'Eventos', ['evento_id']); add(hMetas, 'Metas', ['anio', 'concesionario']); add(hCat, 'Catálogos', ['catalogo', 'valor']);
+  add(Object.entries(S.cat.precios || {}).flatMap(([a, mods]) => Object.entries(mods).flatMap(([m, cs]) => Object.entries(cs).map(([cn, v]) => ({ anio: Number(a), modelo: m, concesionario: cn, precio_usd: v })))), 'Precios', ['anio', 'modelo', 'concesionario', 'precio_usd']);
   add([...S.recursos.items].sort((a, b) => (a.anio || 0) - (b.anio || 0) || (a.orden ?? 0) - (b.orden ?? 0)).map(r => ({ seccion: r.anio ? `Recursos de ${r.anio}` : 'Siempre a mano', grupo: r.grupo || '', titulo: r.titulo, subtitulo: r.subtitulo || '', enlace: r.url || '' })), 'Recursos', ['seccion', 'titulo', 'enlace']);
   XLSX.writeFile(wb, `campanas_${toIso(new Date())}.xlsx`);
   toast('Excel exportado');
@@ -2332,6 +2398,7 @@ async function renderRespaldo() {
    Catálogos
    ============================================================ */
 function renderCatalogos() {
+  PE = null;
   const c = S.cat;
   $('#view').innerHTML = `
   <div class="page-head"><div><h1>Catálogos</h1><p class="lead">Las listas de opciones de los formularios. Si cambias el nombre de un concesionario o el código de un departamento, se actualiza en todos los registros.</p></div>
@@ -2356,6 +2423,7 @@ function renderCatalogos() {
     <tbody>${[...(c.responsables || [])].sort((a, b) => respTxt(a).localeCompare(respTxt(b), 'es')).map(respRow).join('')}</tbody></table></div>
     <button class="btn sm" data-act="add-resp" style="margin-top:8px">+ Agregar responsable</button>
   </section>
+  <section class="panel" id="secPrecios">${preciosHtml()}</section>
   <div class="grid-3">
     <section class="panel"><h2>Formatos</h2><label class="f"><span>Uno por línea</span><textarea id="catFormatos" rows="6">${esc(c.formatos.join('\n'))}</textarea></label></section>
     <section class="panel"><h2>Tipos de cliente</h2><label class="f"><span>Uno por línea</span><textarea id="catClientes" rows="6">${esc(c.tipo_cliente.join('\n'))}</textarea></label></section>
@@ -2377,6 +2445,37 @@ function dupHtml() {
       return `<li>${x.map(r => `<span class="tag">${esc(respTxt(r))} · ${usosResp(respTxt(r))}</span>`).join(' ')} <button class="btn sm" data-unificar="${esc(JSON.stringify(x.map(respTxt)))}" data-dest="${esc(respTxt(dest))}">Unificar en “${esc(respTxt(dest))}”</button></li>`; }).join('')}</ul>
     <p class="hint" style="margin:6px 0 0">“Unificar” solo prepara la fusión en la tabla; se aplica al presionar <b>Guardar catálogos</b>.</p></div>`;
 }
+let PE = null; // copia de trabajo de los precios mientras se edita Catálogos
+function preciosAnios() {
+  const set = new Set([...Object.keys(PE.p).map(Number), Math.max(ANIO_INICIO, new Date().getFullYear()), PE.anio]);
+  return [...set].sort((a, b) => b - a);
+}
+function preciosHtml() {
+  if (!PE) PE = { p: structuredClone(S.cat.precios || {}), anio: Math.max(ANIO_INICIO, new Date().getFullYear()), q: '' };
+  const a = PE.anio, concs = S.cat.concesionarios, P = PE.p[a] || {};
+  const modelos = [...new Set([...S.cat.modelos, ...Object.keys(P)])].sort((x, y) => x.localeCompare(y, 'es'));
+  const q = claveTexto(PE.q || '');
+  const vis = modelos.filter(m => !q || claveTexto(m).includes(q));
+  const anterior = Object.keys(PE.p).map(Number).filter(x => x < a && Object.keys(PE.p[x] || {}).length).sort((x, y) => y - x)[0];
+  const llenos = Object.values(P).reduce((n, r) => n + Object.values(r || {}).filter(v => v !== '' && v != null).length, 0);
+  return `<div class="rc-head" style="margin-bottom:10px"><div><h2>Precios de vehículos nuevos (USD)</h2>
+      <p class="hint" style="margin:4px 0 0">Se usan para completar el monto de las ventas por Ads y calcular el ROAS. Si un año no tiene precio, se usa el del año anterior más reciente. Al registrar una venta siempre puedes cambiar el monto a mano.</p></div>
+    <div class="btn-row"><div class="rc-anios" role="tablist" aria-label="Año de precios">${preciosAnios().map(x => `<button type="button" class="${x === a ? 'on' : ''}" data-pr-anio="${x}">${x}</button>`).join('')}<button type="button" data-pr-nuevo>+ Año</button></div>
+      ${anterior ? `<button type="button" class="btn sm" data-pr-copiar="${anterior}">Copiar precios de ${anterior}</button>` : ''}</div></div>
+    <div class="pr-bar"><input type="search" class="inp" data-pr-q value="${esc(PE.q || '')}" placeholder="Buscar modelo…" aria-label="Buscar modelo"><span class="muted small" id="prCount">${llenos} ${llenos === 1 ? 'precio cargado' : 'precios cargados'} en ${a}</span></div>
+    <div class="table-wrap pr-wrap"><table class="pr-table"><thead><tr><th>Modelo</th>${concs.map(c => `<th class="num"><span class="dot" style="background:${esc(c.color)}"></span>${esc(c.nombre)}</th>`).join('')}</tr></thead>
+    <tbody>${vis.map(m => `<tr><td>${esc(m)}</td>${concs.map(c => `<td><input class="inp num" inputmode="decimal" data-pr-m="${esc(m)}" data-pr-c="${esc(c.nombre)}" value="${esc(P[m]?.[c.nombre] ?? '')}" placeholder="—" aria-label="${esc(m)} en ${esc(c.nombre)}"></td>`).join('')}</tr>`).join('') || `<tr><td colspan="${concs.length + 1}" class="muted">Ningún modelo coincide.</td></tr>`}</tbody></table></div>
+    <p class="hint" style="margin:8px 0 0">Los modelos salen de la lista “Modelos de vehículo”. Los cambios de precios se guardan con <b>Guardar catálogos</b>.</p>`;
+}
+function limpiarPrecios(p) {
+  const out = {};
+  for (const [a, mods] of Object.entries(p)) for (const [m, cs] of Object.entries(mods || {})) for (const [c, v] of Object.entries(cs || {})) {
+    const n = parseNum(v);
+    if (n != null && !isNaN(n) && n > 0) ((out[a] ||= {})[m] ||= {})[c] = n;
+  }
+  return out;
+}
+function renderPrecios() { const el = $('#secPrecios'); if (el) el.innerHTML = preciosHtml(); }
 const concRow = x => `<tr data-orig="${esc(x.nombre || '')}"><td><input class="inp" data-c="nombre" value="${esc(x.nombre || '')}"></td><td style="width:120px"><input class="inp" data-c="abrev" value="${esc(x.abrev || '')}"></td><td style="width:160px"><input class="inp" data-c="sufijo" inputmode="numeric" value="${esc(x.sufijo || '')}"></td><td style="width:150px"><input type="color" data-c="color" value="${esc(x.color || '#5A6672')}"></td><td style="width:150px"><label class="check"><input type="checkbox" data-c="latoneria" ${x.latoneria ? 'checked' : ''}>Tiene</label></td><td style="width:50px"><button class="btn sm ghost" data-act="rm-row" aria-label="Quitar">✕</button></td></tr>`;
 const depRow = x => `<tr data-orig="${esc(x.codigo || '')}"><td style="width:140px"><input class="inp" data-c="codigo" value="${esc(x.codigo || '')}"></td><td><input class="inp" data-c="nombre" value="${esc(x.nombre || '')}"></td><td style="width:50px"><button class="btn sm ghost" data-act="rm-row" aria-label="Quitar">✕</button></td></tr>`;
 
@@ -2401,6 +2500,11 @@ async function guardarCatalogos() {
   for (const f of usadosFmt) if (!formatos.includes(f)) err.push(`No se puede quitar el formato “${f}”: tiene campañas.`);
   const usadosCli = new Set(S.campanas.flatMap(c => (c.ventas || []).map(v => v.tipo_cliente)));
   for (const f of usadosCli) if (!clientes.includes(f)) err.push(`No se puede quitar el tipo de cliente “${f}”: tiene ventas registradas.`);
+  if (PE) for (const [a, mods] of Object.entries(PE.p)) for (const [m, cs] of Object.entries(mods || {})) for (const [c, v] of Object.entries(cs || {})) {
+    if (v === '' || v == null) continue;
+    const n = parseNum(v);
+    if (n == null || isNaN(n) || n < 0) err.push(`Precio de ${m} en ${c} (${a}): escribe un número válido, por ejemplo 45000.`);
+  }
   // Responsables: renombres, fusiones y eliminaciones
   const resps = $$('#tResp tbody tr').map(tr => ({ orig: tr.dataset.orig, nombre: $('[data-r="nombre"]', tr).value.trim().replace(/\s+/g, ' '), detalle: $('[data-r="detalle"]', tr).value.trim().replace(/\s+/g, ' '), fusion: $('[data-r="fusion"]', tr)?.value || '' }));
   const mapaResp = {};
@@ -2435,7 +2539,7 @@ async function guardarCatalogos() {
     await kvSet('info', S.info);
     if (renC.some(r => S.f.conc === r.orig)) S.f.conc = 'Todos';
   }
-  S.cat = { concesionarios: concs.map(({ orig, ...x }) => x), departamentos: deps.map(({ orig, ...x }) => x), formatos, tipo_cliente: clientes, modelos, responsables: nuevosResp };
+  S.cat = { concesionarios: concs.map(({ orig, ...x }) => x), departamentos: deps.map(({ orig, ...x }) => x), formatos, tipo_cliente: clientes, modelos, responsables: nuevosResp, precios: limpiarPrecios(PE ? PE.p : (S.cat.precios || {})) };
   await kvSet('catalogos', S.cat);
   await marcarCambio();
   renderCatalogos();
@@ -2540,12 +2644,12 @@ function repFiltros() {
     const hoy = new Date();
     const anio = Number(g.anio) || new Date().getFullYear();
     const mes = hoy.getFullYear() === anio ? hoy.getMonth() + 1 : 1;
-    S.rep = { anio, desde: Number(g.desde) || mes, hasta: Number(g.hasta) || mes, conc: g.conc || 'Todos', dep: g.dep || 'Todos', page: 0 };
+    S.rep = { anio, desde: Number(g.desde) || mes, hasta: Number(g.hasta) || mes, conc: g.conc || 'Todos', dep: g.dep || 'Todos', modo: g.modo === 'resumen' ? 'resumen' : 'detalle', page: 0 };
   }
   return S.rep;
 }
 function guardarRepFiltros() {
-  try { const { anio, desde, hasta, conc, dep } = S.rep; localStorage.setItem('repFiltros', JSON.stringify({ anio, desde, hasta, conc, dep })); } catch { }
+  try { const { anio, desde, hasta, conc, dep, modo } = S.rep; localStorage.setItem('repFiltros', JSON.stringify({ anio, desde, hasta, conc, dep, modo })); } catch { }
 }
 const periodoKey = R => `${R.anio}-${pad(R.desde)}_${R.anio}-${pad(R.hasta)}`;
 function periodoTxt(R) {
@@ -2593,15 +2697,26 @@ function statsConc(R, conc) {
     cpu: sum(cs, c => c.cpu_obtenidos), cpuAds: sum(cs, c => c.cpu_obtenidos_ads),
     bpu: sum(cs, c => c.bpu_obtenidos), bpuAds: sum(cs, c => c.bpu_obtenidos_ads),
     ser: cant(cat('Servicio')), lat: cant(cat('Latonería y pintura')),
-    ing: sum(ventas, v => v.monto), hayMontos: ventas.some(v => v.monto != null),
+    ing: sum(ventas, v => v.monto), hayMontos: ventas.some(v => v.monto != null), ingAds: sum(ads(ventas), v => v.monto),
   };
   s.cpc = s.conv ? s.inv / s.conv : null;
-  s.roas = roas(s.ing, s.inv);
+  s.roas = roas(s.ingAds, s.inv);
   return s;
 }
 
 function slidesReporte(R) {
   const L = [{ tipo: 'portada', titulo: 'Portada' }];
+  if (R.modo === 'resumen') {
+    // Resumen: solo datos sumados, sin el desglose de cada campaña
+    const cc = concesReporte(R);
+    if (cc.length > 1) L.push({ tipo: 'grupo', titulo: 'Resumen por concesionario' });
+    for (const c of cc) {
+      L.push({ tipo: 'ventas', conc: c.nombre, titulo: `${c.nombre} · Ventas del período` });
+      L.push({ tipo: 'balance', conc: c.nombre, titulo: `${c.nombre} · Balance de campañas` });
+      L.push({ tipo: 'recom', conc: c.nombre, titulo: `${c.nombre} · Recomendaciones` });
+    }
+    return L;
+  }
   for (const cc of concesReporte(R)) {
     L.push({ tipo: 'ventas', conc: cc.nombre, titulo: `${cc.nombre} · Ventas del período` });
     for (const c of campanasPeriodo(R, cc.nombre)) L.push({ tipo: 'cvc', conc: cc.nombre, camp: c.id, titulo: `${cc.nombre} · ${c.nombre_campana}` });
@@ -2639,14 +2754,14 @@ function slideMarco(contenido, { acc = 'var(--ink)', titulo = '', sub = '', i, N
 function slidePortada(R, i, N) {
   const cc = concesReporte(R);
   const tot = cc.map(c => statsConc(R, c.nombre));
-  const inv = sum(tot, s => s.inv), conv = sum(tot, s => s.conv), ing = sum(tot, s => s.ing), n = sum(tot, s => s.n);
+  const inv = sum(tot, s => s.inv), conv = sum(tot, s => s.conv), ing = sum(tot, s => s.ingAds), n = sum(tot, s => s.n);
   const cards = cc.map((c, k) => { const s = tot[k];
     return `<div class="pt-conc" style="--acc:${esc(c.color)}">
       <div class="pt-conc-h"><span class="pt-ab">${esc(c.abrev || '')}</span><b>${esc(c.nombre)}</b></div>
       ${s.n ? `<ul>${s.cs.slice(0, 5).map(x => `<li>${esc(x.nombre_campana)}</li>`).join('')}${s.n > 5 ? `<li class="muted">y ${s.n - 5} más</li>` : ''}</ul>` : '<p class="muted">Sin campañas en el período</p>'}
       <div class="pt-mini"><span>${usd(s.inv)}</span><span>${int(s.conv)} conv.</span></div></div>`; }).join('');
   const body = `<div class="pt">
-    <div class="pt-hero"><p class="pt-kicker">Evaluación de campañas</p><h1 class="pt-title">${esc(periodoTxt(R))}</h1>
+    <div class="pt-hero"><p class="pt-kicker">${R.modo === 'resumen' ? (R.desde === 1 && R.hasta === 12 ? 'Resumen anual de campañas' : 'Resumen de campañas') : 'Evaluación de campañas'}</p><h1 class="pt-title">${esc(periodoTxt(R))}</h1>
       <p class="pt-meta">${R.conc === 'Todos' ? 'Todos los concesionarios' : esc(R.conc)}${R.dep !== 'Todos' ? ' · Departamento ' + esc(R.dep) : ''} · Meta Ads</p></div>
     <div class="pt-totals">
       <div><span>Campañas</span><b>${int(n)}</b></div><div><span>Inversión</span><b>${usd(inv)}</b></div>
@@ -2654,6 +2769,50 @@ function slidePortada(R, i, N) {
       <div class="dark"><span>ROAS</span><b>${fmtRoas(roas(ing, inv))}</b></div></div>
     <div class="pt-concs" style="--n:${Math.min(cc.length, 4)}">${cards}</div></div>`;
   return slideMarco(body, { i, N, R, extraCls: 'sl-portada' });
+}
+
+// Resumen: comparación de todos los concesionarios
+function slideGrupo(R, i, N) {
+  const cc = concesReporte(R), st = cc.map(c => statsConc(R, c.nombre));
+  const ev = c => eventosPeriodo(R, c).length;
+  const fila = (nombre, color, s, e, tot) => `<tr class="${tot ? 'sl-tot' : ''}"><td>${color ? `<span class="dot" style="background:${esc(color)}"></span>` : ''}${esc(nombre)}</td>
+    <td class="num">${int(s.n)}</td><td class="num">${int(e)}</td><td class="num">${usd(s.inv)}</td><td class="num">${int(s.conv)}</td><td class="num">${s.conv ? usd(s.inv / s.conv) : '—'}</td>
+    <td class="num">${int(s.nuevos + s.usados)}</td><td class="num">${int(s.nuevosAds + s.usadosAds)}</td><td class="num">${s.ingAds ? usd(s.ingAds) : '—'}</td><td class="num"><b>${fmtRoas(roas(s.ingAds, s.inv))}</b></td></tr>`;
+  const T = { n: sum(st, x => x.n), inv: sum(st, x => x.inv), conv: sum(st, x => x.conv), nuevos: sum(st, x => x.nuevos), usados: sum(st, x => x.usados), nuevosAds: sum(st, x => x.nuevosAds), usadosAds: sum(st, x => x.usadosAds), ingAds: sum(st, x => x.ingAds) };
+  const body = `<table class="sl-table sl-grupo"><thead><tr><th>Concesionario</th><th class="num">Campañas</th><th class="num">Eventos</th><th class="num">Inversión</th><th class="num">Conv.</th><th class="num">Costo/conv.</th><th class="num">Vehículos</th><th class="num">Por Ads</th><th class="num">Ventas Ads</th><th class="num">ROAS</th></tr></thead>
+    <tbody>${cc.map((c, k) => fila(c.nombre, c.color, st[k], ev(c.nombre))).join('')}${fila('Total del grupo', '', T, sum(cc, c => ev(c.nombre)), true)}</tbody></table>`;
+  return slideMarco(body, { titulo: 'Resumen <b>por concesionario</b>', sub: `Datos sumados de todas las campañas · ${esc(periodoTxt(R))}`, i, N, R });
+}
+// Resumen: balance de campañas de un concesionario (sin desglose campaña por campaña)
+function slideBalance(R, conc, i, N) {
+  const ci = concInfo(conc), s = statsConc(R, conc), evs = eventosPeriodo(R, conc);
+  const ads = s.cs.flatMap(c => c.anuncios || []);
+  const fm = {};
+  for (const a of ads) { const k = a.formato || 'Sin formato'; (fm[k] ||= { n: 0, inv: 0, conv: 0 }); fm[k].n++; fm[k].inv += Number(a.inversion) || 0; fm[k].conv += Number(a.conversaciones) || 0; }
+  const fms = Object.entries(fm).sort((a, b) => b[1].conv - a[1].conv);
+  const top = [...s.cs].sort((a, b) => (b.conversaciones_obtenidas || 0) - (a.conversaciones_obtenidas || 0)).slice(0, 3);
+  const mesesAct = new Set(s.cs.map(mesDe)).size;
+  const info = conteoInfo(itemsInfo(R, conc)), totInfo = info.completa + info.parcial + info.no;
+  const kpi = (l, v, cls = '') => `<div class="${cls}"><span>${l}</span><b>${v}</b></div>`;
+  const body = `<div class="pt-totals bl-kpis">
+      ${kpi('Campañas', int(s.n))}${kpi('Eventos', int(evs.length))}${kpi('Inversión', usd(s.inv))}${kpi('Conversaciones', int(s.conv))}${kpi('Costo por conversación', s.cpc != null ? usd(s.cpc) : '—')}${kpi('ROAS', fmtRoas(s.roas), 'dark')}</div>
+    <div class="bl-cols">
+      <div class="bl-box"><h3>Campañas con más conversaciones</h3>
+        ${top.length ? top.map((c, k) => { const img = (c.principal || [])[0] || (c.anuncios || []).flatMap(a => a.imagenes)[0];
+          return `<div class="bl-top"><span class="bl-rank">${k + 1}</span>${img ? `<img data-img="${img}" alt="">` : '<span class="bl-noimg"></span>'}<div><b>${esc(c.nombre_campana)}</b><small>${int(c.conversaciones_obtenidas)} conv. · ${costoConv(c) != null ? usd(costoConv(c)) : '—'} c/u · ${usd(c.importe_gastado_usd)}</small></div></div>`; }).join('') : '<p class="muted">Sin campañas en el período.</p>'}
+      </div>
+      <div class="bl-box"><h3>Rendimiento por formato</h3>
+        ${fms.length ? `<table class="bl-fm"><thead><tr><th>Formato</th><th class="num">Piezas</th><th class="num">Conv.</th><th class="num">Costo/conv.</th></tr></thead><tbody>
+          ${fms.slice(0, 6).map(([k, v], j) => `<tr class="${j === 0 ? 'best-row' : ''}"><td>${j === 0 ? '★ ' : ''}${esc(k)}</td><td class="num">${int(v.n)}</td><td class="num">${int(v.conv)}</td><td class="num">${v.conv ? usd(v.inv / v.conv) : '—'}</td></tr>`).join('')}</tbody></table>`
+          : '<p class="muted">Sin formatos del anuncio cargados.</p>'}
+        <div class="bl-notas">
+          <p>Campañas activas en <b>${mesesAct}</b> ${mesesAct === 1 ? 'mes' : 'meses'} del período · presupuesto usado <b>${s.pres ? Math.round(s.inv / s.pres * 100) + '%' : '—'}</b></p>
+          ${totInfo ? `<p>Información de asesores completa en <b>${Math.round(info.completa / totInfo * 100)}%</b> de campañas y eventos</p>` : ''}
+          ${evs.length ? `<p>Eventos promocionados: <b>${evs.filter(e => e.promocionado === 'Si').length} de ${evs.length}</b></p>` : ''}
+        </div>
+      </div>
+    </div>`;
+  return slideMarco(body, { acc: ci.color, titulo: `${esc(conc)}: <b>Balance de campañas</b>`, sub: `Datos sumados · ${esc(periodoTxt(R))}`, i, N, R });
 }
 
 function slideVentas(R, conc, i, N) {
@@ -2754,6 +2913,8 @@ function htmlSlide(sl, i, N, R) {
   if (sl.tipo === 'ventas') return slideVentas(R, sl.conc, i, N);
   if (sl.tipo === 'cvc') return slideCvc(R, sl.conc, sl.camp, i, N);
   if (sl.tipo === 'info') return slideInfo(R, sl.conc, i, N);
+  if (sl.tipo === 'grupo') return slideGrupo(R, i, N);
+  if (sl.tipo === 'balance') return slideBalance(R, sl.conc, i, N);
   return slideRecom(R, sl.conc, i, N);
 }
 
@@ -2807,7 +2968,10 @@ function renderReporte() {
     </div>
   </div>
   <div class="rep-bar">
-    <div class="btn-row"><select class="w-sel" data-rep-rapido aria-label="Período rápido"><option value="">Período rápido…</option>${['mes', 'mes_ant', 'trim', 'trim_ant', 'anio', 'anio_ant'].map(p => `<option value="${p}">${presetLbl(p)}</option>`).join('')}</select><button class="btn sm" data-act="rep-anio">Año completo</button><button class="btn sm" data-act="rep-mes">Solo el último mes</button></div>
+    <div class="btn-row"><select class="w-sel" data-rep-rapido aria-label="Período rápido"><option value="">Período rápido…</option>${['mes', 'mes_ant', 'trim', 'trim_ant', 'anio', 'anio_ant'].map(p => `<option value="${p}">${presetLbl(p)}</option>`).join('')}</select><div class="rc-anios rep-modos" role="group" aria-label="Tipo de reporte">
+      <button class="${R.modo !== 'resumen' && R.desde === 1 && R.hasta === 12 ? 'on' : ''}" data-act="rep-anio" title="Todas las campañas del año, una por una">Año completo</button>
+      <button class="${R.modo === 'resumen' ? 'on' : ''}" data-act="rep-resumen" title="Solo los totales del año, sin el desglose de cada campaña">Resumen anual</button>
+      <button class="${R.modo !== 'resumen' && R.desde === R.hasta ? 'on' : ''}" data-act="rep-mes">Último mes</button></div></div>
     <div class="btn-row"><button class="btn sm" data-act="rep-copy" title="Copia un resumen de los datos para pegarlo en una conversación con Claude">Copiar datos del reporte</button><button class="btn sm" data-act="rep-print">Imprimir / PDF</button></div>
   </div>
   <div class="rep-stage" id="repStage">
@@ -3166,6 +3330,29 @@ document.addEventListener('click', async e => {
   if (d.cancel !== undefined) return cerrarModal(true);
   if (d.saveCamp !== undefined) return guardarCampana();
   if (d.saveEv !== undefined) return guardarEvento();
+  if (d.prAnio) { PE.anio = Number(d.prAnio); return renderPrecios(); }
+  if (d.prNuevo !== undefined) {
+    const sig = Math.max(...preciosAnios()) + 1, v = prompt('¿Para qué año son los precios nuevos?', String(sig));
+    if (v === null) return;
+    const a = Number(String(v).trim());
+    if (!Number.isInteger(a) || a < 2000 || a > 2100) { toast('Escribe un año válido, por ejemplo ' + sig + '.', 'error'); return; }
+    PE.p[a] ||= {}; PE.anio = a; return renderPrecios();
+  }
+  if (d.prCopiar) {
+    const de = Number(d.prCopiar), actual = PE.p[PE.anio] || {};
+    const hay = Object.values(actual).some(r => Object.values(r || {}).some(x => x !== '' && x != null));
+    if (hay && !confirm(`${PE.anio} ya tiene precios. ¿Completar solo los que faltan con los de ${de}?`)) return;
+    PE.p[PE.anio] ||= {};
+    for (const [m, cs] of Object.entries(PE.p[de] || {})) for (const [c, x] of Object.entries(cs || {})) { const r = (PE.p[PE.anio][m] ||= {}); if (r[c] === '' || r[c] == null) r[c] = x; }
+    renderPrecios(); return toast(`Precios de ${de} copiados a ${PE.anio}. Ajusta los que cambiaron y guarda.`);
+  }
+  if (d.verMas) {
+    // Abre la pestaña con el mismo rango de fechas y concesionario del dashboard
+    if (d.verMas === 'campanas') { Object.assign(S.lista, { rango: structuredClone(S.f.rango), conc: S.f.conc, dep: S.f.dep, info: 'Todos', q: '' }); }
+    else { Object.assign(S.listaEv, { rango: structuredClone(S.f.rango), conc: S.f.conc, info: 'Todos', q: '' }); }
+    guardarRangos(); return go(d.verMas);
+  }
+  if (d.montoCat !== undefined) { const v = F.ventas[Number(d.montoCat)]; v.monto_manual = false; sugerirMonto(v); return renderVentas(); }
   if (d.rcNew !== undefined) return abrirFormRecurso(null, d.rcNew ? Number(d.rcNew) : null);
   if (d.rcEdit) return abrirFormRecurso(d.rcEdit);
   if (d.rcDup) return duplicarRecurso(d.rcDup);
@@ -3230,8 +3417,15 @@ document.addEventListener('click', async e => {
   if (a === 'rep-print') return imprimirReporte();
   if (a === 'rep-copy') return copiarTexto(textoDatos(repFiltros()));
   if (a === 'rep-copy-conc') return copiarTexto(textoDatos(repFiltros(), d.conc));
-  if (a === 'rep-anio') { const R = repFiltros(); R.desde = 1; R.hasta = 12; R.page = 0; guardarRepFiltros(); return renderReporte(); }
-  if (a === 'rep-mes') { const R = repFiltros(); R.desde = R.hasta; R.page = 0; guardarRepFiltros(); return renderReporte(); }
+  if (a === 'rep-anio') { const R = repFiltros(); R.desde = 1; R.hasta = 12; R.modo = 'detalle'; R.page = 0; guardarRepFiltros(); return renderReporte(); }
+  if (a === 'rep-resumen') { const R = repFiltros(); R.desde = 1; R.hasta = 12; R.modo = 'resumen'; R.page = 0; guardarRepFiltros(); return renderReporte(); }
+  if (a === 'rep-mes') {
+    const R = repFiltros(), hoy = new Date();
+    // Último mes con campañas del año (o el mes actual si es el año en curso)
+    const ms = S.campanas.filter(c => anioDe(c) === R.anio).map(mesDe).filter(Boolean);
+    R.desde = R.hasta = hoy.getFullYear() === R.anio ? hoy.getMonth() + 1 : (ms.length ? Math.max(...ms) : 12);
+    R.modo = 'detalle'; R.page = 0; guardarRepFiltros(); return renderReporte();
+  }
   if (a === 'dash-reset') { if (confirm('¿Volver al diseño original del dashboard? Se mostrarán los widgets ocultos y se restaurarán el orden, los anchos y las gráficas.')) { try { localStorage.removeItem('dashLayout'); } catch { } renderDashboard(); } return; }
   if (a === 'respaldar-ya') return (soportaCarpeta() ? guardarEnCarpeta() : descargarRespaldo());
   if (a === 'elegir-carpeta') return elegirCarpeta();
@@ -3267,6 +3461,7 @@ document.addEventListener('change', e => {
   }
   if (t.dataset.rf) {
     const R = repFiltros(), k = t.dataset.rf;
+    if (k === 'desde' || k === 'hasta') R.modo = 'detalle';
     R[k] = ['anio', 'desde', 'hasta'].includes(k) ? Number(t.value) : t.value;
     if (k === 'desde' && R.hasta < R.desde) R.hasta = R.desde;
     if (k === 'hasta' && R.desde > R.hasta) R.desde = R.hasta;
@@ -3274,6 +3469,7 @@ document.addEventListener('change', e => {
   }
   if (t.dataset.repGoto !== undefined) return irSlide(Number(t.value));
   if (t.dataset.repRapido !== undefined && t.value) {
+    if (S.rep) S.rep.modo = 'detalle';
     const r = rangoPreset(t.value), R = repFiltros();
     R.anio = Number(r.desde.slice(0, 4)); R.desde = Number(r.desde.slice(5, 7)); R.hasta = Number(r.hasta.slice(5, 7)); R.page = 0;
     guardarRepFiltros(); return renderReporte();
@@ -3301,6 +3497,7 @@ document.addEventListener('change', e => {
     return renderDashboard();
   }
   if (t.dataset.chk === 'departamentos') return actualizarGrupos();
+  if (F && $('#modal').open && (t.dataset.k === 'concesionario' || t.dataset.k === 'fecha_lanzamiento')) { F.ventas.forEach(sugerirMonto); renderVentas(); }
   if (t.dataset.rcOrigen !== undefined) { const m = $('#modal'); $('[data-rc-picks]', m).innerHTML = m._recLista(Number(t.value)); return; }
   if (t.dataset.respSel !== undefined) { const nv = $('.resp-nuevo', $('#modal')); nv.hidden = t.value !== '__nuevo'; if (!nv.hidden) $('[data-resp-nom]', nv).focus(); return; }
   if (t.dataset.linkCamp !== undefined && t.value) { FE.notas_promocion = $('[data-k="notas_promocion"]', $('#modal'))?.value ?? FE.notas_promocion; FE.campanas_vinculadas.push(t.value); return renderEvPromo(); }
@@ -3310,7 +3507,9 @@ document.addEventListener('change', e => {
     const v = F.ventas[Number(t.dataset.vta)];
     if (t.dataset.vk === 'descripcion') { t.value = canonizarVenta(v.categoria, t.value); }
     v[t.dataset.vk] = t.value;
-    if (t.dataset.vk === 'categoria') return renderVentas();
+    if (t.dataset.vk === 'monto') { v.monto_manual = t.value.trim() !== ''; v.monto_auto = false; if (!v.monto_manual) sugerirMonto(v); return renderVentas(); }
+    sugerirMonto(v);
+    if (['categoria', 'descripcion', 'cantidad', 'vendido_por_ads'].includes(t.dataset.vk)) return renderVentas();
   }
   if (F && t.closest('#modal') && ['concesionario', 'fecha_lanzamiento', 'nombre_campana', 'identificador_campana'].includes(t.dataset.k)) { if (t.dataset.k === 'concesionario') { actualizarLat(); actualizarGrupos(); renderVentas(); } renderPrincipal(); renderAnuncios(); }
 });
@@ -3329,8 +3528,12 @@ document.addEventListener('input', e => {
     const n = $('[data-f="l.q"]'); n.focus(); n.setSelectionRange(pos, pos);
     return;
   }
+  if (t.dataset.prM !== undefined) { const r = ((PE.p[PE.anio] ||= {})[t.dataset.prM] ||= {}); r[t.dataset.prC] = t.value.trim();
+    const n = Object.values(PE.p[PE.anio]).reduce((x, q) => x + Object.values(q || {}).filter(v => v !== '' && v != null).length, 0);
+    const el = $('#prCount'); if (el) el.textContent = `${n} ${n === 1 ? 'precio cargado' : 'precios cargados'} en ${PE.anio} · sin guardar`; return; }
+  if (t.dataset.prQ !== undefined) { PE.q = t.value; const pos = t.selectionStart; renderPrecios(); const n = $('[data-pr-q]'); n.focus(); n.setSelectionRange(pos, pos); return; }
   if (t.dataset.rcQ !== undefined) { S.recQ = t.value; const pos = t.selectionStart; renderRecursos(); const n = $('[data-rc-q]'); n.focus(); n.setSelectionRange(pos, pos); return; }
-  if (t.dataset.rf === 'url') { const u = normUrl(t.value); $('[data-rf-tipo]', $('#modal')).textContent = u === null ? 'Debe ser una dirección web (https://…).' : u ? tipoLink(u).l : 'Puedes dejarlo vacío y agregarlo después.'; }
+  if (t.dataset.rcf === 'url') { const u = normUrl(t.value); $('[data-rf-tipo]', $('#modal')).textContent = u === null ? 'Debe ser una dirección web (https://…).' : u ? tipoLink(u).l : 'Puedes dejarlo vacío y agregarlo después.'; }
   if (t.dataset.respNom !== undefined) {
     const k = claveTexto(t.value), h = $('[data-resp-hint]', $('#modal'));
     const par = k ? (S.cat.responsables || []).filter(x => claveTexto(x.nombre).includes(k) || k.includes(claveTexto(x.nombre))) : [];
@@ -3372,7 +3575,7 @@ $('#drawerBackdrop').addEventListener('click', closeDrawer);
 document.addEventListener('keydown', e => {
   if ($('#lightbox').open && LB && LB.n > 1 && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) { lightbox(LB.key, (LB.i + (e.key === 'ArrowRight' ? 1 : -1) + LB.n) % LB.n); return; }
   if (e.key === 'Escape' && DRP) { cerrarRango(); return; }
-  if (e.key === 'Enter' && e.target.dataset?.rf && e.target.tagName === 'INPUT' && $('#modal').dataset.kind === 'rec') { e.preventDefault(); guardarFormRecurso(); return; }
+  if (e.key === 'Enter' && e.target.dataset?.rcf && e.target.tagName === 'INPUT' && $('#modal').dataset.kind === 'rec') { e.preventDefault(); guardarFormRecurso(); return; }
   if (e.key === 'Escape' && !$('#drawer').hidden && !$('#modal').open && !$('#lightbox').open) closeDrawer();
   if (S.view === 'reporte' && !$('#modal').open && !$('#lightbox').open && !e.target.closest?.('input, textarea, select') && !e.ctrlKey && !e.metaKey && !e.altKey) {
     const R = repFiltros();
