@@ -8,9 +8,10 @@ Registro de campañas, ventas, CPU, BPU, tickets y eventos de los concesionarios
 - **Dashboard:** indicadores, metas anuales de vehículos, calendario de campañas y gráficas. Los widgets se arrastran, cambian de ancho (2 o 3 columnas), se colapsan o se ocultan.
 - **Campañas:** formulario con validaciones, ventas de la campaña, imagen principal y formatos del anuncio (con el mejor formato marcado automáticamente).
 - **Eventos:** eventos con fotos, promoción y campañas vinculadas.
-- **Evaluación:** reporte mensual, de varios meses o anual en slides, con recomendaciones, sugerencias automáticas, pantalla completa e impresión a PDF.
+- **Evaluación:** reporte mensual, de varios meses o anual en slides (con un modo **Resumen anual** que muestra solo los totales, sin el desglose de cada campaña), con recomendaciones, sugerencias automáticas, pantalla completa e impresión a PDF.
 - **Recursos:** tarjetas con título, subtítulo y enlace a los documentos de uso frecuente. Arriba van las que no cambian (“Siempre a mano”) y abajo las de cada año, con opción de copiar la estructura de un año a otro. Se agrupan libremente y se ordenan arrastrándolas.
 - **Respaldo:** copia de seguridad en `.zip` (datos y fotos), exportación a Excel e importación.
+- **ROAS:** ventas por Ads ÷ inversión. Aparece en el detalle de cada campaña, en la lista de campañas, en los indicadores del dashboard y en la Evaluación. El monto de los vehículos nuevos vendidos por Ads se completa con la lista de precios de Catálogos (por año y concesionario) y se puede cambiar a mano.
 - **Catálogos** e **Info:** listas de opciones (incluidos los responsables de enviar la información, con detección y fusión de duplicados) y explicación de nomenclaturas.
 
 ## Cómo funciona
