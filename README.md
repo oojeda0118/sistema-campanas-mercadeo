@@ -4,12 +4,14 @@ Registro de campañas, ventas, CPU, BPU, tickets y eventos de los concesionarios
 
 ## Secciones
 
+- **Filtros de fechas:** el dashboard, Campañas y Eventos se filtran con un selector de rango estilo Ads Manager (Este mes, El mes pasado, Este trimestre, Este año, Personalizado…). Se filtra por la fecha de lanzamiento de la campaña o de inicio del evento.
 - **Dashboard:** indicadores, metas anuales de vehículos, calendario de campañas y gráficas. Los widgets se arrastran, cambian de ancho (2 o 3 columnas), se colapsan o se ocultan.
 - **Campañas:** formulario con validaciones, ventas de la campaña, imagen principal y formatos del anuncio (con el mejor formato marcado automáticamente).
 - **Eventos:** eventos con fotos, promoción y campañas vinculadas.
 - **Evaluación:** reporte mensual, de varios meses o anual en slides, con recomendaciones, sugerencias automáticas, pantalla completa e impresión a PDF.
+- **Recursos:** tarjetas con título, subtítulo y enlace a los documentos de uso frecuente. Arriba van las que no cambian (“Siempre a mano”) y abajo las de cada año, con opción de copiar la estructura de un año a otro. Se agrupan libremente y se ordenan arrastrándolas.
 - **Respaldo:** copia de seguridad en `.zip` (datos y fotos), exportación a Excel e importación.
-- **Catálogos** e **Info:** listas de opciones y explicación de nomenclaturas.
+- **Catálogos** e **Info:** listas de opciones (incluidos los responsables de enviar la información, con detección y fusión de duplicados) y explicación de nomenclaturas.
 
 ## Cómo funciona
 
